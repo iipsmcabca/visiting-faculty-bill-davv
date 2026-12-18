@@ -19,6 +19,8 @@ const SCHEMA_VERSION = '6';
 const SESSION_HOURS = 12;
 const SITE_URL = 'https://iipsmcabca.github.io/visiting-faculty-bill-davv/'; // used in password-reset e-mails
 const RESET_MINUTES = 30;
+const SENDER_EMAIL = 'visitingbilldavv@dauniv.ac.in'; // e-mails go out from this address once it is a "Send mail as" alias of the script owner's Gmail
+const SENDER_NAME = 'Visiting Faculty Bill, DAVV';
 
 const TABLES = {
   Users: ['id', 'name', 'email', 'password_hash', 'salt', 'role', 'status', 'reset_requested', 'created_at',
@@ -96,9 +98,9 @@ function ensureSchema() {
 // ===== Run from the Apps Script editor =====
 // 1) authorizeEmail: run once so the script may send reset e-mails (sends a test e-mail to ADMIN_EMAIL).
 function authorizeEmail() {
-  MailApp.sendEmail(ADMIN_EMAIL, 'Visiting Faculty Management – e-mail is working',
-    'Password-reset e-mails can now be sent from this account. Remaining e-mails today: ' + MailApp.getRemainingDailyQuota());
-  Logger.log('Test e-mail sent to ' + ADMIN_EMAIL);
+  const via = sendMail(ADMIN_EMAIL, 'Visiting Faculty Management – e-mail is working',
+    'Password-reset e-mails can now be sent. Remaining e-mails today: ' + MailApp.getRemainingDailyQuota());
+  Logger.log('Test e-mail sent to ' + ADMIN_EMAIL + ' from ' + via);
 }
 // 2) resetSuperAdminPassword: if the main administrator forgets the password.
 //    Shows a temporary password in the Execution log (visible only to whoever runs this here).
@@ -322,9 +324,12 @@ function sendResetEmail(u) {
   const html = '<p>Dear ' + escHtml(u.name) + ',</p><p>We received a request to reset your password for <b>Unified Visiting Faculty Management, DAVV</b>.</p>'
     + '<p><a href="' + link + '" style="background:#0052d4;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;display:inline-block">Set a new password</a></p>'
     + '<p style="color:#555">The link is valid for ' + RESET_MINUTES + ' minutes and works once. If you did not ask for this, ignore this e-mail – your password will not change.</p><p>DAVV, Indore</p>';
-  MailApp.sendEmail({ to: u.email, subject: 'Reset your password – Visiting Faculty Management, DAVV', body: text, htmlBody: html, name: 'DAVV Visiting Faculty' });
+  sendMail(u.email, 'Reset your password – Visiting Faculty Management, DAVV', text, html);
   audit(u, 'reset_link_sent', '');
 }
+// Sends from SENDER_EMAIL when it is set up as a Gmail "Send mail as" alias; otherwise from the owner's own address,
+// with SENDER_EMAIL as reply-to. Returns the address actually used.
+function sendMail(to, subject, body, html) { let alias = false; try { alias = GmailApp.getAliases().map((a) => a.toLowerCase()).indexOf(SENDER_EMAIL.toLowerCase()) >= 0; } catch (e) {} const o = { name: SENDER_NAME, replyTo: SENDER_EMAIL }; if (html) o.htmlBody = html; if (alias) { o.from = SENDER_EMAIL; GmailApp.sendEmail(to, subject, body, o); return SENDER_EMAIL; } MailApp.sendEmail(to, subject, body, o); return Session.getEffectiveUser().getEmail() + ' (alias ' + SENDER_EMAIL + ' not set up yet)'; }
 function escHtml(v) { return String(v || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 // ---- department memberships (faculty) ----

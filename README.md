@@ -103,3 +103,9 @@ After you change `app.js`, `styles.css` or `config.js`, increase the `?v=` numbe
 ## Customise
 - Institute name, address, phone and e-mail: the `CONFIG` block at the top of `app.js`.
 - Letter and bill wording: `letterView()` and `billView()` in `app.js`.
+
+## Sender address for e-mails
+Reset e-mails are sent as **Visiting Faculty Bill, DAVV <visitingbilldavv@dauniv.ac.in>** (`SENDER_EMAIL` in Code.gs).
+1. In the Gmail of the account that runs the script: Settings → See all settings → Accounts → *Send mail as* → Add another email address → `visitingbilldavv@dauniv.ac.in`, and complete the verification sent to that inbox.
+2. In Apps Script run `authorizeEmail` and allow the Gmail permission. The log shows which address was used.
+Until the alias exists, mail goes from the owner's address with `visitingbilldavv@dauniv.ac.in` as reply-to.
