@@ -116,16 +116,72 @@ function renderUserbox() {
 renderUserbox();
 
 // ===== public pages =====
+// Department artwork for the service cards
+const DEPT_ART = {
+  IIPS: `<rect x="16" y="26" width="88" height="58" rx="8" fill="#fff"/><rect x="24" y="34" width="72" height="42" rx="4" fill="#fed7aa"/>
+    <path d="m44 48-8 7 8 7M76 48l8 7-8 7M64 44l-8 22" fill="none" stroke="#c2410c" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="8" y="86" width="104" height="10" rx="5" fill="#fff"/><rect x="50" y="86" width="20" height="4" rx="2" fill="#fdba74"/>`,
+  IMS: `<rect x="20" y="14" width="80" height="92" rx="12" fill="#fff"/><rect x="32" y="66" width="12" height="26" rx="3" fill="#fdba74"/>
+    <rect x="52" y="52" width="12" height="40" rx="3" fill="#fb923c"/><rect x="72" y="36" width="12" height="56" rx="3" fill="#ea580c"/>
+    <path d="m30 50 18-14 14 8 24-18" fill="none" stroke="#9a3412" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="86" cy="26" r="5" fill="#9a3412"/>`,
+  SATHM: `<circle cx="60" cy="60" r="44" fill="#fff"/><path d="M60 22c-4 0-6 4-6 8v20L26 66v8l28-8v16l-8 6v6l14-4 14 4v-6l-8-6V66l28 8v-8L66 50V30c0-4-2-8-6-8z" fill="#ea580c"/>
+    <circle cx="60" cy="60" r="44" fill="none" stroke="#fed7aa" stroke-width="4" stroke-dasharray="6 6"/>`,
+  SOE: `<rect x="18" y="18" width="84" height="84" rx="14" fill="#fff"/><path d="M30 86V30M30 86h62" stroke="#fdba74" stroke-width="4" stroke-linecap="round"/>
+    <path d="m34 76 16-18 14 10 22-28" fill="none" stroke="#ea580c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="84" cy="36" r="14" fill="#fde68a"/><text x="84" y="42" text-anchor="middle" font-size="18" font-weight="900" fill="#9a3412" font-family="Segoe UI,Arial">₹</text>`,
+};
+const DEPT_INFO = {
+  IIPS: ['Professional Studies (MCA, MBA, M.Tech…)', 'Visiting faculty appointments, lecture log and monthly honorarium bills for IIPS programmes.'],
+  IMS: ['Management Studies (MBA)', 'Visiting faculty appointments, lecture log and monthly honorarium bills for IMS programmes.'],
+  SATHM: ['Aviation, Tourism & Hospitality', 'Visiting faculty appointments, lecture log and monthly honorarium bills for SATHM programmes.'],
+  SOE: ['Economics', 'Visiting faculty appointments, lecture log and monthly honorarium bills for School of Economics programmes.'],
+};
+
 function selectDept() {
-  app.innerHTML = `<section class="hero"><div class="hero-card">
-    <div class="logo">${LOGO}</div>
-    <h1 style="font-size:40px">Unified Visiting Faculty Management</h1>
-    <p>Devi Ahilya Vishwavidyalaya, Indore<br><b>Select your department to continue</b></p>
-    <div class="dept-grid">${Object.entries(DEPTS).map(([code, d], i) => `<button class="dept-card ${code === DEPT ? 'on' : ''}" data-dept="${code}">
-      <span class="dept-no">${i + 1}</span><span class="dept-code">${code}</span><span class="dept-name">${esc(d.name)}</span></button>`).join('')}</div>
-    <div class="footer"><div>Devi Ahilya Vishwavidyalaya, Indore</div><div>© ${new Date().getFullYear()} All rights reserved.</div></div>
-  </div></section>`;
+  app.innerHTML = `<div class="wrap">
+    <header class="hero">
+      <div class="logo-wrapper"><div class="logo-mark" role="img" aria-label="Visiting Faculty Management">${LOGO.replace(/32/g, '40')}</div></div>
+      <h1 class="title">Visiting Faculty Management<span>DAVV, Indore</span></h1>
+      <p class="subtitle">Appointments · Lecture Log · Honorarium Bills</p>
+      <a class="btn-hero" href="#depts" id="toDepts">Choose Department
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg></a>
+    </header>
+    <div class="sec-head" id="depts">
+      <span class="tag">Quick Access</span>
+      <h2>Choose your Department</h2>
+      <p>Pick your department to sign in or register as visiting faculty.</p>
+      <div class="bar"></div>
+    </div>
+    <div class="services">${Object.entries(DEPTS).map(([code, d], i) => `
+      <button class="service ${code === DEPT ? 'on' : ''}" data-dept="${code}">
+        <div class="s-top"><span class="s-num">${String(i + 1).padStart(2, '0')}</span>
+          <svg class="art" viewBox="0 0 120 120" aria-hidden="true">${DEPT_ART[code] || ''}</svg></div>
+        <div class="s-body">
+          <div class="service-title">${esc(code)}</div>
+          <div class="service-subtitle">${esc(d.name)}</div>
+          <div class="description">${esc((DEPT_INFO[code] || ['', ''])[1])}</div>
+          <div class="go">Open Portal <span class="arrow">→</span></div>
+        </div>
+      </button>`).join('')}
+    </div>
+    <div class="notice">
+      <div class="cal" aria-hidden="true"><i>DEADLINE</i><b>5<sup>th</sup></b></div>
+      <div><h3>Monthly Bill Reminder</h3>
+        <p>Submit your generated remuneration bill in the designated <strong>drop box on or before the 5th of every month.</strong></p></div>
+    </div>
+  </div>`;
+  $('#toDepts').onclick = (e) => { e.preventDefault(); $('#depts').scrollIntoView({ behavior: 'smooth' }); };
   $$('[data-dept]').forEach((b) => (b.onclick = () => switchDept(b.dataset.dept)));
+  // gentle 3D tilt on hover, as on the MCA portal
+  if (matchMedia('(pointer: fine)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    $$('.service').forEach((s) => {
+      s.addEventListener('pointermove', (e) => {
+        const r = s.getBoundingClientRect();
+        s.style.transform = `translateY(-10px) perspective(900px) rotateX(${((e.clientY - r.top) / r.height - .5) * -5}deg) rotateY(${((e.clientX - r.left) / r.width - .5) * 6}deg)`;
+      });
+      s.addEventListener('pointerleave', () => { s.style.transform = ''; });
+    });
+  }
 }
 
 // Faculty can teach in several departments with one account
@@ -600,6 +656,8 @@ async function route() {
   const parts = (location.hash.replace(/^#\/?/, '') || '').split('/');
   const [p0, p1] = parts;
   window.scrollTo(0, 0);
+  document.body.classList.toggle('is-landing', !p0);
+  document.body.classList.toggle('in-app', !!session && ['a', 'f', 'bill', 'letter'].includes(p0));
   try {
     if (p0 === 'reset') return resetPage(p1); // works even before a department is chosen
     if (!p0) return selectDept();
