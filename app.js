@@ -95,7 +95,7 @@ function selectDept() {
       setSession(null);
     }
     setDept(code);
-    location.hash = session ? (session.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard') : '#/home';
+    location.hash = session ? (session.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard') : '#/login';
   }));
 }
 
@@ -471,7 +471,7 @@ async function route() {
   try {
     if (!p0) return selectDept();
     if (!DEPT) { location.hash = '#/'; return; }
-    if (p0 === 'home') return landing();
+    if (p0 === 'home') { location.hash = '#/login'; return; }
     if (p0 === 'login') return session ? (location.hash = session.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard') : login();
     if (p0 === 'register') return register();
     if (p0 === 'forgot') return forgot();
