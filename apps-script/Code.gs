@@ -12,7 +12,7 @@
  * When you change this code: Deploy → Manage deployments → Edit → Version: New version.
  */
 
-const ADMIN_EMAIL = 'admin@iips.edu.in';
+const ADMIN_EMAIL = 'iipsmcabca@gmail.com'; // main (super) administrator
 const ADMIN_PASSWORD = ''; // set only while running setup(), then clear it again (never commit a real password)
 const DEPTS = ['IIPS', 'IMS', 'SATHM', 'SOE']; // department codes (must match the website's list)
 const SCHEMA_VERSION = '2';
@@ -69,6 +69,19 @@ function ensureSchema() {
     sh.getRange(1, 1, sh.getMaxRows(), cols.length).setNumberFormat('@');
   });
   props.setProperty('SCHEMA', SCHEMA_VERSION);
+}
+
+// One-time: change the existing super admin's login e-mail to ADMIN_EMAIL (password stays the same).
+// Select "updateSuperAdminEmail" in the toolbar and click Run.
+function updateSuperAdminEmail() {
+  CACHE = {};
+  const email = ADMIN_EMAIL.toLowerCase().trim();
+  const sup = rows('Users').find((u) => u.role === 'admin' && !u.dept);
+  if (!sup) throw new Error('No super admin found. Run setup() first.');
+  const clash = rows('Users').find((u) => u.email === email && u.id !== sup.id);
+  if (clash) throw new Error(email + ' is already used by another account (id ' + clash.id + ').');
+  update('Users', sup, { email });
+  Logger.log('Super admin e-mail is now ' + email);
 }
 
 // ================= HTTP entry =================

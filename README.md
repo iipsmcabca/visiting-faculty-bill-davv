@@ -31,7 +31,7 @@ After you edit `Code.gs`, click **Deploy → Manage deployments → ✏️ Edit 
 ## Departments
 The first page asks the user to pick a department: **IIPS, IMS, SATHM or SOE**.
 - Faculty register under one department and can sign in only there.
-- The admin created by `setup()` is the **super admin**. The super admin can switch department using the chip in the header, and creates **department admins** from *Department Admins*.
+- The admin created by `setup()` is the **super admin** (main administrator: `iipsmcabca@gmail.com`). If your super admin was created with another e-mail, run `updateSuperAdminEmail()` once in the Apps Script editor. The super admin can switch department using the chip in the header, and creates **department admins** from *Department Admins*.
 - A department admin sees only their own department's faculty, subjects, appointments, lectures and bills.
 - Letter numbers start with the department code, for example `IMS/VF/Jan-June2027/0001`.
 - To add a department, add it to `DEPTS` in **both** `app.js` and `Code.gs`. Contact phone and e-mail for each department are set in `DEPTS` in `app.js`.
