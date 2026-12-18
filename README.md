@@ -1,0 +1,42 @@
+# Visiting Faculty Management (GitHub Pages + Google Sheets)
+
+- **Frontend:** static site on GitHub Pages (`index.html`, `app.js`, `styles.css`, `config.js`)
+- **Backend:** Google Apps Script web app (`apps-script/Code.gs`), with Google Sheets as the database
+
+## Setup (about 10 minutes)
+
+### 1. Google Sheet + Apps Script
+1. Create a new Google Sheet (for example "VFMS Database") in the institute's Google account.
+2. Open **Extensions → Apps Script**. Delete the sample code and paste all of `apps-script/Code.gs`.
+3. Near the top of the file, set `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Change `LETTER_PREFIX` too if you want a different letter number prefix.
+4. Choose the **`setup`** function in the toolbar and click **Run**, then allow the permissions it asks for.
+   This creates the tabs Users, Subjects, Appointments, Lectures, Bills and BillItems, and the admin account.
+5. Click **Deploy → New deployment**, choose the type **Web app**, and set:
+   - Execute as: **Me**
+   - Who has access: **Anyone**
+   
+   Click **Deploy** and copy the **Web app URL** (it ends with `/exec`).
+
+### 2. GitHub Pages
+1. Open `config.js` and paste the Web app URL into `API_URL`.
+2. Push the repo, then open **Settings → Pages → Source: Deploy from branch → main / (root)**.
+3. Open `https://iipsmcabca.github.io/visiting-faculty-bill-davv/`.
+
+### 3. First login
+Sign in as the admin and use **Change Password** in the menu. After that, clear `ADMIN_PASSWORD` in the script.
+
+## Updating the backend
+After you edit `Code.gs`, click **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. This keeps the URL the same.
+
+## Workflow
+Faculty registers → admin approves → admin adds subjects → admin issues an appointment (letter is generated automatically) → faculty accepts → faculty logs lectures → admin verifies → admin generates the bill for a period (a lecture can never be billed twice) → approve → mark paid. Bills and letters can be printed.
+
+## Security notes
+- Passwords are stored as salted SHA-256 hashes. Sessions are HMAC-signed tokens that last 12 hours, signed with a secret kept in Script Properties.
+- The admin sees PAN and account numbers masked and clicks to reveal them.
+- Typed values that start with `= + - @` are stored as plain text, never as formulas.
+- Anyone with edit access to the Google Sheet can see all the data, so keep it shared with the office only.
+
+## Customise
+- Institute name, address, phone and e-mail: the `CONFIG` block at the top of `app.js`.
+- Letter and bill wording: `letterView()` and `billView()` in `app.js`.
