@@ -15,7 +15,7 @@
 const ADMIN_EMAIL = 'iipsmcabca@gmail.com'; // main (super) administrator
 const ADMIN_PASSWORD = ''; // set only while running setup(), then clear it again (never commit a real password)
 const DEPTS = ['IIPS', 'IMS', 'SATHM', 'SOE']; // department codes (must match the website's list)
-const SCHEMA_VERSION = '5';
+const SCHEMA_VERSION = '6';
 const SESSION_HOURS = 12;
 const SITE_URL = 'https://iipsmcabca.github.io/visiting-faculty-bill-davv/'; // used in password-reset e-mails
 const RESET_MINUTES = 30;
@@ -23,7 +23,7 @@ const RESET_MINUTES = 30;
 const TABLES = {
   Users: ['id', 'name', 'email', 'password_hash', 'salt', 'role', 'status', 'reset_requested', 'created_at',
     'phone', 'designation', 'organization', 'qualification', 'specialization', 'experience_years', 'address',
-    'pan', 'bank_name', 'account_no', 'ifsc', 'updated_at', 'dept', 'must_change', 'token_version'],
+    'pan', 'bank_name', 'account_no', 'ifsc', 'updated_at', 'dept', 'must_change', 'token_version', 'aadhaar', 'uvfin', 'tds_percent'],
   Subjects: ['id', 'code', 'name', 'program', 'semester', 'created_at', 'dept'],
   Appointments: ['id', 'faculty_id', 'subject_id', 'session', 'rate_per_lecture', 'max_lectures', 'letter_no', 'status', 'created_at'],
   Lectures: ['id', 'appointment_id', 'lecture_date', 'hours', 'topic', 'status', 'remarks', 'created_at'],
@@ -373,13 +373,50 @@ function apptView(a) {
 function lectureView(l) {
   const a = byId('Appointments', l.appointment_id) || {}, s = byId('Subjects', a.subject_id) || {}, u = byId('Users', a.faculty_id) || {};
   const billed = rows('BillItems').some((b) => b.lecture_id === l.id);
-  return Object.assign({}, l, { code: s.code, subject_name: s.name, program: s.program, faculty_name: u.name, faculty_id: a.faculty_id, rate_per_lecture: a.rate_per_lecture, billed, dept: s.dept || u.dept || '' });
+  return Object.assign({}, l, { code: s.code, subject_name: s.name, program: s.program, semester: s.semester, session: a.session, faculty_name: u.name, faculty_id: a.faculty_id, rate_per_lecture: a.rate_per_lecture, billed, dept: s.dept || u.dept || '' });
 }
 const desc = (k) => (a, b) => String(b[k]).localeCompare(String(a[k])) || (b.id - a.id);
 const clean = (o) => { const c = Object.assign({}, o); delete c._row; delete c.password_hash; delete c.salt; return c; };
 
 // ================= router =================
 const PROFILE_FIELDS = ['phone', 'designation', 'organization', 'qualification', 'specialization', 'experience_years', 'address', 'pan', 'bank_name', 'account_no', 'ifsc'];
+
+// ---- details printed on the Annexure-IV bill (filled once at registration, editable in My Profile) ----
+const BANK_NAME = 'State Bank of India'; // Annexure-IV: "State Bank of India Compulsory"
+const VD = [[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],[4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]];
+const VP = [[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],[9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]];
+function aadhaarOk(n) { // 12 digits, not starting with 0/1, valid Verhoeff check digit
+  if (!/^[2-9][0-9]{11}$/.test(n)) return false;
+  let c = 0; n.split('').reverse().forEach((d, i) => { c = VD[c][VP[i % 8][+d]]; });
+  return c === 0;
+}
+// Validates and cleans the one-time bill details. Throws a clear message for the first problem.
+function billDetails(b) {
+  const d = {};
+  d.name = txt(b.name, 100, 'Full name', true);
+  d.phone = String(b.phone || '').replace(/[\s-]/g, '').replace(/^(\+91|0)/, '');
+  if (!/^[6-9][0-9]{9}$/.test(d.phone)) fail('Enter a valid 10-digit mobile number');
+  d.address = txt(b.address, 300, 'Address', true);
+  d.qualification = txt(b.qualification, 150, 'Qualification', true);
+  d.designation = txt(b.designation, 100, 'Designation', true);
+  d.organization = txt(b.organization, 150, 'Organization');
+  d.uvfin = txt(b.uvfin, 20, 'UVFIN').toUpperCase().replace(/\s/g, '');
+  if (d.uvfin && !/^[A-Z0-9/-]{3,20}$/.test(d.uvfin)) fail('UVFIN should contain only letters and numbers');
+  d.pan = txt(b.pan, 10, 'PAN', true).toUpperCase();
+  if (!/^[A-Z]{3}P[A-Z][0-9]{4}[A-Z]$/.test(d.pan)) fail('PAN looks wrong. It should be like ABCPE1234F (4th letter P for an individual).');
+  d.aadhaar = String(b.aadhaar || '').replace(/[\s-]/g, '');
+  if (!aadhaarOk(d.aadhaar)) fail('Aadhaar number is not valid. Please check the 12 digits.');
+  d.account_no = String(b.account_no || '').replace(/\s/g, '');
+  if (!/^[0-9]{9,18}$/.test(d.account_no)) fail('Account number must be 9–18 digits');
+  if (b.account_no_confirm != null && String(b.account_no_confirm).replace(/\s/g, '') !== d.account_no) fail('Account numbers do not match');
+  d.ifsc = txt(b.ifsc, 11, 'IFSC', true).toUpperCase();
+  if (!/^SBIN0[A-Z0-9]{6}$/.test(d.ifsc)) fail('IFSC must be a State Bank of India code, like SBIN0001234');
+  d.bank_name = BANK_NAME;
+  d.tds_percent = b.tds_percent === '' || b.tds_percent == null ? '' : num(b.tds_percent, 0, 30, 'Income-tax deduction %');
+  return d;
+}
+const REQUIRED_ON_BILL = { phone: 'Mobile', address: 'Address', qualification: 'Qualification', designation: 'Designation', pan: 'PAN', aadhaar: 'Aadhaar', account_no: 'Account number', ifsc: 'IFSC' };
+function profileMissing(u) { return Object.keys(REQUIRED_ON_BILL).filter((k) => !String(u[k] || '').trim()).map((k) => REQUIRED_ON_BILL[k]); }
 
 function route(method, path, b, query, token, dept) {
   const m = (re) => path.match(re);
@@ -395,10 +432,13 @@ function route(method, path, b, query, token, dept) {
     requireStrong(b.password, email);
     if (limitHit('reg:' + email, 5, 3600)) fail('Too many attempts. Try again later.', 429);
     if (rows('Users').some((u) => u.email === email)) fail('You already have an account. Sign in under ' + dept + ' with it – a request to teach in ' + dept + ' will be sent to its administrator.');
+    const det = billDetails(b);
+    if (b.declaration !== 'on' && b.declaration !== true) fail('Please confirm that your details are correct');
+    if (rows('Users').some((u) => u.pan === det.pan)) fail('This PAN is already registered. Sign in with your existing account.');
+    if (rows('Users').some((u) => u.aadhaar === det.aadhaar)) fail('This Aadhaar number is already registered. Sign in with your existing account.');
     const salt = Utilities.getUuid();
-    const nu = insert('Users', { name, email, password_hash: hashPw(b.password, salt), salt, role: 'faculty', status: 'approved',
-      reset_requested: 'FALSE', created_at: now(), phone: txt(b.phone, 20, 'Mobile'), designation: txt(b.designation, 100, 'Designation'),
-      organization: txt(b.organization, 150, 'Organization'), dept, must_change: 'FALSE', token_version: 0 });
+    const nu = insert('Users', Object.assign(det, { name, email, password_hash: hashPw(b.password, salt), salt, role: 'faculty', status: 'approved',
+      reset_requested: 'FALSE', created_at: now(), updated_at: now(), dept, must_change: 'FALSE', token_version: 0 }));
     insert('Memberships', { user_id: nu.id, dept, status: 'pending', created_at: now() });
     return { ok: true, message: 'Registration submitted. You can sign in after the ' + dept + ' administrator approves your account.' };
   }
@@ -492,7 +532,7 @@ function route(method, path, b, query, token, dept) {
     if (me.role === 'admin' && !inD(billDept(bill))) fail('Not allowed', 403);
     const items = rows('BillItems').filter((i) => i.bill_id === bill.id).map((i) => {
       const l = lectureView(byId('Lectures', i.lecture_id));
-      return { lecture_date: l.lecture_date, hours: l.hours, topic: l.topic, amount: i.amount, code: l.code, subject_name: l.subject_name, program: l.program };
+      return { lecture_date: l.lecture_date, hours: l.hours, topic: l.topic, amount: i.amount, code: l.code, subject_name: l.subject_name, program: l.program, semester: l.semester, session: l.session, rate: l.rate_per_lecture };
     }).sort((p, q) => p.lecture_date.localeCompare(q.lecture_date));
     return Object.assign(clean(f), clean(bill), { faculty_name: f.name, dept: billDept(bill), items });
   }
@@ -518,20 +558,19 @@ function route(method, path, b, query, token, dept) {
     }
     if (path === '/profile' && method === 'GET') return clean(me);
     if (path === '/profile' && method === 'PUT') {
-      if (b.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(String(b.pan).toUpperCase())) fail('PAN format looks wrong (e.g. ABCDE1234F)');
-      if (b.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(b.ifsc).toUpperCase())) fail('IFSC format looks wrong (e.g. SBIN0001234)');
-      const patch = { updated_at: now() };
-      const MAX = { phone: 20, designation: 100, organization: 150, qualification: 150, specialization: 150, experience_years: 3, address: 300, pan: 10, bank_name: 100, account_no: 20, ifsc: 11 };
-      PROFILE_FIELDS.forEach((f) => { let v = txt(b[f], MAX[f], f.replace('_', ' ')); if (f === 'pan' || f === 'ifsc') v = v.toUpperCase(); patch[f] = v; });
-      if (patch.account_no && !/^[0-9]{6,20}$/.test(patch.account_no)) fail('Account number must be 6–20 digits');
-      if (patch.experience_years !== '') patch.experience_years = num(patch.experience_years, 0, 70, 'Experience');
-      if (b.name) patch.name = txt(b.name, 100, 'Name', true);
+      const patch = Object.assign(billDetails(b), { updated_at: now(), specialization: txt(b.specialization, 150, 'Specialization') });
+      patch.experience_years = b.experience_years === '' || b.experience_years == null ? '' : num(b.experience_years, 0, 70, 'Experience');
+      if (rows('Users').some((u) => u.id !== me.id && u.pan === patch.pan)) fail('This PAN is registered to another account');
+      if (rows('Users').some((u) => u.id !== me.id && u.aadhaar === patch.aadhaar)) fail('This Aadhaar number is registered to another account');
+      const changed = ['pan', 'aadhaar', 'account_no', 'ifsc'].filter((k) => String(me[k] || '') !== String(patch[k]));
       update('Users', me, patch);
+      if (changed.length) audit(me, 'bank_details_changed', changed.join(', '));
       return { ok: true };
     }
     if (path === '/my/stats') {
       const ap = myAppts(), ids = ap.map((a) => a.id);
       return {
+        profile_missing: profileMissing(me),
         active_subjects: ap.filter((a) => a.status === 'accepted').length,
         pending_offers: ap.filter((a) => a.status === 'offered').length,
         lectures: rows('Lectures').filter((l) => ids.includes(l.appointment_id)).length,
@@ -628,9 +667,9 @@ function route(method, path, b, query, token, dept) {
     };
     if (path === '/admin/faculty') {
       return faculty().filter((u) => !query.status || u.status === query.status).sort(desc('joined_at'))
-        .map((u) => Object.assign(clean(u), { _mb: undefined, pan: mask(u.pan), account_no: mask(u.account_no), reset_requested: u.reset_requested === 'TRUE' }));
+        .map((u) => Object.assign(clean(u), { _mb: undefined, pan: mask(u.pan), account_no: mask(u.account_no), aadhaar: mask(u.aadhaar), profile_missing: profileMissing(u), reset_requested: u.reset_requested === 'TRUE' }));
     }
-    if ((x = m(/^\/admin\/faculty\/(\d+)\/reveal$/))) { const u = deptFac(x[1]); audit(me, 'reveal_bank_pan', u.email); return { pan: u.pan, account_no: u.account_no }; }
+    if ((x = m(/^\/admin\/faculty\/(\d+)\/reveal$/))) { const u = deptFac(x[1]); audit(me, 'reveal_bank_pan_aadhaar', u.email); return { pan: u.pan, account_no: u.account_no, aadhaar: u.aadhaar }; }
     if ((x = m(/^\/admin\/faculty\/(\d+)\/reset-password$/))) {
       const u = deptFac(x[1]);
       const temp = tempPassword();
@@ -700,7 +739,9 @@ function route(method, path, b, query, token, dept) {
     if (path === '/admin/bills' && method === 'GET') return deptBills().map((bl) => Object.assign(clean(bl), { faculty_name: (byId('Users', bl.faculty_id) || {}).name })).sort(desc('created_at'));
     if (path === '/admin/bills' && method === 'POST') {
       if (!b.faculty_id || !b.period_from || !b.period_to) fail('Faculty and period are required');
-      deptFac(b.faculty_id);
+      const bf = deptFac(b.faculty_id);
+      const miss = profileMissing(bf);
+      if (miss.length) fail(bf.name + "'s profile is incomplete (" + miss.join(', ') + '). Ask them to complete My Profile before the bill is generated.');
       const billed = rows('BillItems').map((i) => i.lecture_id);
       const lecs = rows('Lectures').map(lectureView).filter((l) => l.faculty_id === Number(b.faculty_id) && l.dept === D && l.status === 'verified'
         && l.lecture_date >= b.period_from && l.lecture_date <= b.period_to && billed.indexOf(l.id) < 0);

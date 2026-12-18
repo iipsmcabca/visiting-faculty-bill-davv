@@ -295,18 +295,57 @@ function resetPage(tok) {
   };
 }
 
+// ===== One-time details printed on the Annexure-IV bill =====
+const VD = [[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],[4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]];
+const VP = [[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],[9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]];
+function aadhaarOk(n) { if (!/^[2-9][0-9]{11}$/.test(n)) return false; let c = 0; n.split('').reverse().forEach((d, i) => { c = VD[c][VP[i % 8][+d]]; }); return c === 0; }
+function billDetailsProblem(fd) {
+  const digits = (v) => String(v || '').replace(/[\s-]/g, '');
+  if (!/^[6-9][0-9]{9}$/.test(digits(fd.phone).replace(/^(\+91|0)/, ''))) return 'Enter a valid 10-digit mobile number';
+  if (!/^[A-Z]{3}P[A-Z][0-9]{4}[A-Z]$/.test(String(fd.pan || '').toUpperCase())) return 'PAN looks wrong. It should be like ABCPE1234F.';
+  if (!aadhaarOk(digits(fd.aadhaar))) return 'Aadhaar number is not valid. Please check the 12 digits.';
+  if (!/^[0-9]{9,18}$/.test(digits(fd.account_no))) return 'Account number must be 9–18 digits';
+  if (digits(fd.account_no) !== digits(fd.account_no_confirm)) return 'Account numbers do not match';
+  if (!/^SBIN0[A-Z0-9]{6}$/.test(String(fd.ifsc || '').toUpperCase())) return 'IFSC must be a State Bank of India code, like SBIN0001234';
+  return '';
+}
+function billDetailsForm(p = {}) {
+  const v = (k) => esc(p[k] || '');
+  return `
+    <div class="form-sec"><span class="form-sec-no">1</span>Personal details <small>as they should appear on your bill</small></div>
+    <div class="grid2">
+      <div class="field"><label>Full name *</label><input name="name" value="${v('name')}" maxlength="100" required placeholder="As on PAN card"></div>
+      <div class="field"><label>Mobile No. *</label><input name="phone" value="${v('phone')}" inputmode="numeric" maxlength="13" required placeholder="10-digit mobile"></div>
+      <div class="field"><label>Qualification *</label><input name="qualification" value="${v('qualification')}" maxlength="150" required placeholder="e.g. M.Tech, Ph.D."></div>
+      <div class="field"><label>Designation *</label><input name="designation" value="${v('designation')}" maxlength="100" required placeholder="e.g. Assistant Professor / Industry Expert"></div>
+      <div class="field"><label>Organization</label><input name="organization" value="${v('organization')}" maxlength="150"></div>
+      <div class="field"><label>UVFIN <span class="muted">(Unified Visiting Faculty ID No., if allotted)</span></label><input name="uvfin" value="${v('uvfin')}" maxlength="20" style="text-transform:uppercase"></div>
+    </div>
+    <div class="field"><label>Address *</label><textarea name="address" maxlength="300" required>${v('address')}</textarea></div>
+    <div class="form-sec"><span class="form-sec-no">2</span>Bank &amp; identity details <small>for payment – State Bank of India account compulsory</small></div>
+    <div class="grid2">
+      <div class="field"><label>PAN Card No. *</label><input name="pan" value="${v('pan')}" maxlength="10" required style="text-transform:uppercase" placeholder="ABCPE1234F"></div>
+      <div class="field"><label>Aadhaar No. *</label><input name="aadhaar" value="${v('aadhaar')}" inputmode="numeric" maxlength="14" required placeholder="12 digits" autocomplete="off"></div>
+      <div class="field"><label>Bank Name</label><input value="State Bank of India" disabled></div>
+      <div class="field"><label>IFSC Code *</label><input name="ifsc" value="${v('ifsc')}" maxlength="11" required style="text-transform:uppercase" placeholder="SBIN0001234"></div>
+      <div class="field"><label>Account No. *</label><input name="account_no" value="${v('account_no')}" inputmode="numeric" maxlength="18" required autocomplete="off"></div>
+      <div class="field"><label>Re-enter Account No. *</label><input name="account_no_confirm" value="${v('account_no')}" inputmode="numeric" maxlength="18" required autocomplete="off"></div>
+      <div class="field"><label>Income-tax deduction % <span class="muted">(for the undertaking, if any)</span></label><input name="tds_percent" value="${v('tds_percent')}" type="number" min="0" max="30" step="0.5"></div>
+    </div>`;
+}
+
 function register() {
   app.innerHTML = `<div class="auth-wrap"><h1>Visiting Faculty Registration</h1>
     <div class="auth-card wide"><h2>Create Your Account</h2><p class="sub">Department: <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)} &nbsp;<a href="#/">Change</a></p><p class="sub">Your account becomes active after the ${esc(DEPT)} administrator approves it.</p>
+      <p class="sub">These details are filled <b>once</b> and printed on every bill (Annexure-IV). You can update them later in My Profile.</p>
       <form id="f">
+        <div class="form-sec"><span class="form-sec-no">0</span>Login details</div>
         <div class="grid2">
-          <div class="field"><label>Full name *</label><input name="name" required></div>
-          <div class="field"><label>Mobile</label><input name="phone" pattern="[0-9+ -]{10,15}"></div>
-          <div class="field"><label>E-mail *</label><input name="email" type="email" required></div>
+          <div class="field"><label>E-mail *</label><input name="email" type="email" maxlength="120" required></div>
           <div class="field"><label>Password *</label><input name="password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required><small class="muted">${PW_HINT}</small></div>
-          <div class="field"><label>Designation</label><input name="designation" placeholder="e.g. Assistant Professor / Industry Expert"></div>
-          <div class="field"><label>Organization</label><input name="organization"></div>
         </div>
+        ${billDetailsForm()}
+        <label class="declare"><input type="checkbox" name="declaration" required> I confirm that the above details are correct and belong to me. I understand they will be used for my remuneration bills and payments.</label>
         <button class="btn block">Register</button>
       </form>
       <div class="center"><a class="small-link" href="#/login">Already registered? Sign in</a></div>
@@ -314,7 +353,7 @@ function register() {
   $('#f').onsubmit = async (e) => {
     e.preventDefault();
     const fd = formData(e.target);
-    const why = pwProblem(fd.password, fd.email);
+    const why = pwProblem(fd.password, fd.email) || billDetailsProblem(fd);
     if (why) return toast(why, true);
     const r = await run(() => api('/auth/register', { method: 'POST', body: fd }));
     app.innerHTML = `<div class="auth-wrap"><div class="auth-card center"><h2>Registration submitted</h2><p class="sub">${esc(r.message)}</p><a class="btn" href="#/login">Go to Sign In</a></div></div>`;
@@ -358,6 +397,8 @@ F.dashboard = async () => {
   const [s, appts, info] = await Promise.all([api('/my/stats'), api('/my/appointments'), api('/my/departments')]);
   const mine = info.departments, others = Object.keys(DEPTS).filter((k) => !mine.some((x) => x.dept === k));
   c.innerHTML = `<div class="page-head"><div><h2>Welcome, ${esc(session.user.name)}</h2><p class="muted">Your teaching summary in <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)}</p></div></div>
+    ${s.profile_missing && s.profile_missing.length ? `<div class="notice" style="margin:0 0 18px"><div class="cal" aria-hidden="true"><i>ACTION</i><b>!</b></div><div><h3>Complete your profile</h3>
+      <p>Your bill cannot be generated until you add: <strong>${esc(s.profile_missing.join(', '))}</strong>. <a href="#/f/profile">Open My Profile →</a></p></div></div>` : ''}
     <div class="panel"><h3>My departments</h3><div class="dept-tabs">
       ${mine.map((x) => `<button class="dept-tab ${x.dept === DEPT ? 'on' : ''}" data-sw="${x.dept}" ${x.status !== 'approved' ? 'disabled' : ''}>
         <b>${esc(x.dept)}</b> ${x.status === 'approved' ? (x.dept === DEPT ? '<span class="muted">(viewing)</span>' : '<span class="muted">switch →</span>') : badge(x.status)}</button>`).join('')}
@@ -378,20 +419,20 @@ F.dashboard = async () => {
 F.profile = async () => {
   const c = shell('profile');
   const p = await api('/profile');
-  const fld = (n, l, t = 'text', extra = '') => `<div class="field"><label>${l}</label><input name="${n}" type="${t}" value="${esc(p[n])}" ${extra}></div>`;
-  c.innerHTML = `<div class="page-head"><div><h2>My Profile</h2><p class="muted">Keep bank and PAN details correct – they are printed on your honorarium bill.</p></div></div>
-    <form id="f"><div class="panel"><h3>Personal & academic</h3><div class="grid2">
-      ${fld('name', 'Full name')}${fld('phone', 'Mobile')}${fld('designation', 'Designation')}${fld('organization', 'Organization')}
-      ${fld('qualification', 'Highest qualification')}${fld('specialization', 'Specialization')}${fld('experience_years', 'Experience (years)', 'number', 'min="0"')}
-    </div><div class="field"><label>Address</label><textarea name="address">${esc(p.address)}</textarea></div></div>
-    <div class="panel"><h3>Payment details</h3><div class="grid2">
-      ${fld('pan', 'PAN', 'text', 'maxlength="10" style="text-transform:uppercase"')}${fld('bank_name', 'Bank name')}
-      ${fld('account_no', 'Account number')}${fld('ifsc', 'IFSC', 'text', 'maxlength="11" style="text-transform:uppercase"')}
-    </div></div><button class="btn">Save Profile</button></form>`;
+  c.innerHTML = `<div class="page-head"><div><h2>My Profile</h2><p class="muted">These details are printed on your honorarium bill (Annexure-IV). Keep them correct.</p></div></div>
+    <form id="f"><div class="panel">${billDetailsForm(p)}
+      <div class="grid2">
+        <div class="field"><label>Specialization</label><input name="specialization" value="${esc(p.specialization || '')}" maxlength="150"></div>
+        <div class="field"><label>Experience (years)</label><input name="experience_years" value="${esc(p.experience_years ?? '')}" type="number" min="0" max="70"></div>
+      </div></div>
+      <button class="btn">Save Profile</button></form>`;
   $('#f').onsubmit = async (e) => {
     e.preventDefault();
-    await run(() => api('/profile', { method: 'PUT', body: formData(e.target) }), 'Profile saved');
-    const nm = e.target.name.value; if (nm) setSession({ ...session, user: { ...session.user, name: nm } });
+    const fd = formData(e.target);
+    const why = billDetailsProblem(fd);
+    if (why) return toast(why, true);
+    await run(() => api('/profile', { method: 'PUT', body: fd }), 'Profile saved');
+    if (fd.name) setSession({ ...session, user: { ...session.user, name: fd.name } });
   };
 };
 
@@ -479,11 +520,12 @@ A.faculty = async (filter = 'pending') => {
   const rows = await api('/admin/faculty' + (filter === 'all' ? '' : '?status=' + filter));
   c.innerHTML = `<div class="page-head"><div><h2>Faculty</h2><p class="muted">PAN and account numbers are masked; click Show to reveal.</p></div></div>
     <div class="tabs">${['pending', 'approved', 'rejected', 'all'].map((t) => `<button data-tab="${t}" class="${t === filter ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
-    <div class="panel">${table(['Name', 'Contact', 'Designation / Org', 'Also teaches in', 'PAN', 'Bank', 'Status', ''],
+    <div class="panel">${table(['Name', 'Contact', 'Designation / Org', 'Also teaches in', 'PAN / Aadhaar', 'Bank (SBI)', 'Status', ''],
     rows.map((f) => `<tr><td><b>${esc(f.name)}</b>${f.reset_requested ? '<br><span class="badge pending">reset requested</span>' : ''}</td>
       <td>${esc(f.email)}<br><span class="muted">${esc(f.phone || '')}</span></td>
       <td>${esc(f.designation || '')}<br><span class="muted">${esc(f.organization || '')}</span></td><td>${esc(f.other_depts || '—')}</td>
-      <td><span data-pan="${f.id}">${esc(f.pan)}</span>${f.pan ? `<button class="reveal" data-rev="${f.id}">Show</button>` : ''}</td>
+      <td><span data-pan="${f.id}">${esc(f.pan)}</span>${f.pan || f.aadhaar ? `<button class="reveal" data-rev="${f.id}">Show</button>` : ''}<br><span class="muted" data-aad="${f.id}">${esc(f.aadhaar || '')}</span>
+        ${f.profile_missing && f.profile_missing.length ? `<br><span class="badge pending" title="${esc(f.profile_missing.join(', '))}">profile incomplete</span>` : ''}</td>
       <td>${esc(f.bank_name || '')}<br><span class="muted" data-acct="${f.id}">${esc(f.account_no)}</span> <span class="muted">${esc(f.ifsc || '')}</span></td>
       <td>${badge(f.status)}</td>
       <td class="actions">${f.status !== 'approved' ? `<button class="btn sm ok" data-st="approved" data-id="${f.id}">Approve</button>` : ''}
@@ -493,7 +535,7 @@ A.faculty = async (filter = 'pending') => {
   $$('[data-st]').forEach((b) => (b.onclick = async () => { await run(() => api('/admin/faculty/' + b.dataset.id, { method: 'PATCH', body: { status: b.dataset.st } }), 'Updated'); A.faculty(filter); }));
   $$('[data-rev]').forEach((b) => (b.onclick = async () => {
     const r = await run(() => api(`/admin/faculty/${b.dataset.rev}/reveal`));
-    $(`[data-pan="${b.dataset.rev}"]`).textContent = r.pan || ''; $(`[data-acct="${b.dataset.rev}"]`).textContent = r.account_no || ''; b.remove();
+    $(`[data-pan="${b.dataset.rev}"]`).textContent = r.pan || ''; $(`[data-acct="${b.dataset.rev}"]`).textContent = r.account_no || ''; $(`[data-aad="${b.dataset.rev}"]`).textContent = r.aadhaar || ''; b.remove();
   }));
   $$('[data-reset]').forEach((b) => (b.onclick = async () => {
     if (!confirm('Reset this faculty member\'s password?')) return;
@@ -621,19 +663,88 @@ const docShell = (back, inner) => {
   $('#docPrint').onclick = () => window.print();
 };
 
+// Printed exactly in the DAVV "ANNEXURE-IV" format, with the Teaching Attendance sheet as page 2
 async function billView(id) {
   const b = await api('/bills/' + id);
-  const back = session.user.role === 'admin' ? 'bills' : 'bills';
-  docShell(back, `<h2>${esc(CONFIG.institute)}</h2><div class="inst">${esc(CONFIG.address)}<br><b>Visiting Faculty Honorarium Bill</b></div>
-    <table style="margin-bottom:16px"><tr><td><b>Bill No.</b> ${b.id}</td><td><b>Date</b> ${d(b.created_at)}</td><td><b>Status</b> ${esc(b.status)}</td></tr>
-      <tr><td colspan="2"><b>Name</b> ${esc(b.faculty_name)}<br>${esc(b.designation || '')} ${b.organization ? ', ' + esc(b.organization) : ''}</td><td><b>Period</b><br>${d(b.period_from)} – ${d(b.period_to)}</td></tr>
-      <tr><td><b>PAN</b> ${esc(b.pan || '—')}</td><td><b>Bank</b> ${esc(b.bank_name || '—')}<br><b>A/c</b> ${esc(b.account_no || '—')}</td><td><b>IFSC</b> ${esc(b.ifsc || '—')}</td></tr></table>
-    <table><thead><tr><th>#</th><th>Date</th><th>Subject</th><th>Topic</th><th class="num">Amount</th></tr></thead><tbody>
-      ${b.items.map((it, i) => `<tr><td>${i + 1}</td><td>${d(it.lecture_date)}</td><td>${esc(it.code)} – ${esc(it.subject_name)} (${esc(it.program)})</td><td>${esc(it.topic)}</td><td class="num">${money(it.amount)}</td></tr>`).join('')}
-      <tr><td colspan="4"><b>Total (${b.total_lectures} lectures)</b></td><td class="num"><b>${money(b.total_amount)}</b></td></tr></tbody></table>
-    <p><b>Amount in words:</b> Rupees ${inWords(b.total_amount)} Only</p>
-    <p>Certified that the lectures listed above were delivered by me on the dates mentioned.</p>
-    <div class="sign"><div>Signature of Faculty</div><div>Coordinator</div><div>Director</div></div>`);
+  const dep = DEPTS[b.dept] ? `${DEPTS[b.dept].name} (${b.dept})` : esc(b.dept || '');
+  const mon = new Date(b.period_from + 'T00:00:00');
+  const monthName = mon.toLocaleDateString('en-IN', { month: 'long' }), year = mon.getFullYear();
+  const dm = (v) => { const x = new Date(v + 'T00:00:00'); return String(x.getDate()).padStart(2, '0') + '/' + String(x.getMonth() + 1).padStart(2, '0'); };
+  // group lectures by subject for the bill table
+  const groups = [];
+  b.items.forEach((it) => {
+    let g = groups.find((x) => x.code === it.code && x.program === it.program);
+    if (!g) { g = { code: it.code, name: it.subject_name, program: it.program, semester: it.semester, rate: it.rate || it.amount, items: [], hrs: 0, amt: 0 }; groups.push(g); }
+    g.items.push(it); g.hrs += Number(it.hours || 0); g.amt += Number(it.amount || 0);
+  });
+  const totalHrs = groups.reduce((s2, g) => s2 + g.hrs, 0);
+  const uv = String(b.uvfin || '').padEnd(11, ' ').slice(0, Math.max(11, String(b.uvfin || '').length)).split('');
+  const boxes = uv.map((ch) => `<span class="box">${esc(ch.trim())}</span>`).join('');
+  const blank = (w) => `<span class="blank" style="min-width:${w}px"></span>`;
+  const fill = (v, w) => `<span class="fillv" style="min-width:${w}px">${esc(v || '')}</span>`;
+  const over = b.total_amount > 30000;
+  const codes = groups.map((g) => g.code).slice(0, 4);
+  const dates = [...new Set(b.items.map((it) => it.lecture_date))].sort();
+  const sems = [...new Set(b.items.map((it) => it.semester).filter(Boolean))], sess = [...new Set(b.items.map((it) => it.session).filter(Boolean))];
+  const sessions = [sems.length ? 'Sem ' + sems.join(', ') : '', sess.join(', ')].filter(Boolean).join(' · ');
+  const header = `<div class="ax-head"><img src="assets/davv-logo.jpg" alt="DAVV logo" class="ax-logo">
+      <div class="ax-titles"><div class="ax-annex">ANNEXURE -IV</div><div class="ax-uni">DEVI AHILYA VISHWAVIDYALYA, INDORE</div>
+      <div class="ax-dept">Department/School/Centre ${fill(dep, 260)}</div></div></div>`;
+  docShell('bills', `
+    ${over ? '<div class="ax-warn no-print">⚠ Total exceeds the Rs 30,000 monthly limit. Check before submitting.</div>' : ''}
+    <div class="ax">
+      ${header}
+      <div class="ax-row">Page No. of Attendance Register ${blank(90)} &nbsp; S.No. ${blank(90)} <span class="ax-billno">Bill No. ${b.id}</span></div>
+      <div class="ax-title">Bill For Claiming Remuneration/Honorarium for Visiting Faculty</div>
+      <div class="ax-uvfin"><div class="boxes">${boxes}</div><div class="cap">UVFIN (Unified Visiting Faculty ID No.)</div></div>
+      <div class="ax-row">Name ${fill(b.faculty_name, 560)}</div>
+      <div class="ax-row">Address ${fill(b.address, 545)}</div>
+      <div class="ax-row">Mob No. ${fill(b.phone, 150)} &nbsp; Qualification ${fill(b.qualification, 260)}</div>
+      <div class="ax-row">Month ${fill(monthName, 90)} Year ${fill(year, 60)} Date of Submission ${fill(d(b.created_at), 100)} Theory/Practical ${blank(50)} per week</div>
+      <table class="ax-table"><thead><tr><th>Program</th><th>Semester</th><th>Subject</th><th>Dates with Duration (Hrs.)</th><th>Total Hrs.</th><th>Rate</th><th>Amount</th></tr></thead><tbody>
+        ${groups.map((g) => `<tr><td>${esc(g.program)}</td><td>${esc(g.semester || '')}</td><td>${esc(g.code)} – ${esc(g.name)}</td>
+          <td class="dates">${g.items.map((it) => `${dm(it.lecture_date)} (${Number(it.hours)})`).join(', ')}</td>
+          <td class="c">${g.hrs}</td><td class="r">${money(g.rate).replace('₹ ', '')}</td><td class="r">${money(g.amt).replace('₹ ', '')}</td></tr>`).join('')}
+        ${Array.from({ length: Math.max(0, 4 - groups.length) }, () => '<tr class="emptyrow"><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('')}
+      </tbody></table>
+      <div class="ax-small">*Total amount should not exceed the maximum limit of remuneration for a month.</div>
+      <div class="ax-row">Total Hours ${fill(totalHrs, 70)} Total Amount ${fill(money(b.total_amount), 120)}</div>
+      <div class="ax-row">(Amount in Words ${fill('Rupees ' + inWords(b.total_amount) + ' Only', 480)})</div>
+      <div class="ax-notes"><b>Note:</b><ol type="A">
+        <li>Rate of Remuneration will be as per university rules.</li><li>Faculty members are requested to complete all the above entries.</li>
+        <li>Rates to be verified as per visiting faculty attendance register and signed by authorized person.</li><li>Fill this form for theory/practical classes for every month.</li>
+        <li>Faculty should not be paid excess amount of Rs 30,000/- PM from D.A.V.V.</li><li>Verified visiting faculty Teaching attendance details should be attached with this bill.</li></ol></div>
+      <div class="ax-under"><div class="ax-title" style="margin:6px 0">UNDERTAKING</div>
+        <p>I was directed and permitted by the Head to engage the above Classes. For this I have submitted this bill. I therefore, request you to deduct ${fill(b.tds_percent !== '' && b.tds_percent != null ? b.tds_percent : '', 40)}% against Income Tax Returns from my payment. Further, I certify that total amount received per month doesn't exceed the maximum permissible limit of remuneration of any amount paid by D.A.V.V. which is Rs. 30,000/- at present.</p></div>
+      <div class="ax-bottom">
+        <div class="ax-bank">
+          <div>Pan Card No. ${fill(b.pan, 150)}</div><div>A/c No. ${fill(b.account_no, 170)}</div>
+          <div>Bank Name ${fill(b.bank_name || 'State Bank of India', 150)}</div><div class="ax-small">(State bank of India Compulsory)</div>
+          <div>IFSC Code ${fill(b.ifsc, 120)}</div><div>Aadhaar No. ${fill(String(b.aadhaar || '').replace(/(\d{4})(?=\d)/g, '$1 '), 150)}</div>
+        </div>
+        <div class="ax-signs"><div class="sg">Name &amp; Signature of Visiting Faculty</div><div class="sg">Verified by Coordinator (Name &amp; Signature)</div></div>
+      </div>
+      <div class="ax-row" style="margin-top:14px">Date : ${blank(120)}</div>
+      <div class="ax-foot"><div>Received Payments of Rs. ${blank(100)}<br><br>Cheque No. ${blank(120)}</div><div class="sg">Signature Director/Head (Name &amp; Seal)</div></div>
+      <div class="ax-uvfin" style="margin-top:14px"><div class="cap" style="font-weight:800">UVFIN</div><div class="boxes">${boxes}</div></div>
+    </div>
+
+    <div class="ax page2">
+      ${header.replace('ANNEXURE -IV', '')}
+      <div class="ax-title">VISITING FACULTY TEACHING ATTENDENCE</div>
+      <table class="ax-table att"><tbody>
+        <tr><td colspan="2"><b>Name:</b> ${esc(b.faculty_name)}</td><td colspan="${codes.length * 2}"><b>Designation:</b> ${esc(b.designation || '')}</td></tr>
+        <tr><td colspan="2"><b>Month and Year:</b> ${esc(monthName)} ${year}</td><td colspan="${codes.length * 2}"><b>Semester and Session:</b> ${esc(sessions)}</td></tr>
+      </tbody></table>
+      <table class="ax-table att"><thead>
+        <tr><th rowspan="2">Date</th>${codes.map((c2) => `<th colspan="2">Subject Code<br>${esc(c2)}</th>`).join('')}<th colspan="2">Total Lectures</th></tr>
+        <tr>${codes.map(() => '<th>Theory</th><th>Practice</th>').join('')}<th>Theory</th><th>Practice</th></tr></thead><tbody>
+        ${dates.map((dt) => { const day = b.items.filter((it) => it.lecture_date === dt);
+          return `<tr><td>${d(dt)}</td>${codes.map((c2) => `<td class="c">${day.filter((it) => it.code === c2).length || ''}</td><td></td>`).join('')}<td class="c">${day.length}</td><td></td></tr>`; }).join('')}
+        <tr><td><b>Total</b></td>${codes.map((c2) => `<td class="c"><b>${b.items.filter((it) => it.code === c2).length}</b></td><td></td>`).join('')}<td class="c"><b>${b.items.length}</b></td><td></td></tr>
+      </tbody></table>
+      <div class="ax-foot three"><div class="sg">Name &amp; Sign. of Faculty</div><div class="sg">Name &amp; Sign. of Coordinator</div><div class="sg">Name &amp; Sign. of Head</div></div>
+    </div>`);
 }
 
 async function letterView(id) {

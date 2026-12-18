@@ -25,6 +25,20 @@
 ### 3. First login
 Sign in as the admin and use **Change Password** in the menu. Then set `ADMIN_PASSWORD` back to `''` in the Apps Script editor and save. It is only used once, by `setup()`. Never commit a real password to this public repo.
 
+## Bill format (Annexure-IV)
+- **Faculty fill the bill details once, at registration.** They can edit them later in **My Profile**.
+  - Personal: Name, Mobile, Address, Qualification, Designation, and UVFIN (if allotted).
+  - Payment: PAN, Aadhaar, SBI account number (typed twice), SBI IFSC, and income-tax deduction %.
+- **Checks:**
+  - PAN format, with 4th letter P for an individual.
+  - Aadhaar checksum (Verhoeff).
+  - IFSC must start with `SBIN0`, because State Bank of India is compulsory.
+  - The same PAN or Aadhaar can't be used on two accounts.
+  - The faculty member must tick the declaration.
+- Admins see PAN, Aadhaar and account number masked. Revealing them is recorded in the Audit tab, and changes to bank or identity details are audited too.
+- A bill can't be generated while a faculty member's profile is incomplete. Their dashboard asks them to complete it.
+- **Printed bill:** page 1 is the exact DAVV **ANNEXURE-IV** layout, with lectures grouped by subject, dates with hours, rate, amount, amount in words, undertaking with TDS %, bank box, and UVFIN boxes. Page 2 is the **Visiting Faculty Teaching Attendance** sheet. If the total is over ₹30,000 for the month, a warning is shown on screen.
+
 ## Forgot password
 - **Anyone, faculty or admin,** can click **Forget Password ?** and enter their e-mail. The system e-mails a **one-time link** that is valid for 30 minutes. It is sent from the Google account that runs the script, and the user sets a new password on the site.
   - The reply is the same whether or not the e-mail exists, so the form can't be used to find out who has an account.
