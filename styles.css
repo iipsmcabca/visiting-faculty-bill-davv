@@ -133,3 +133,9 @@ td.num, th.num { text-align: right; }
 
 a.small-link { display: inline-block; }
 .field small { display: block; margin-top: 4px; font-size: 12px; }
+
+.dept-tabs { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.dept-tab { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 10px 14px; font-size: 14px; }
+.dept-tab.on { border-color: var(--blue); background: #eef3ff; color: var(--blue); }
+.dept-tab:disabled { cursor: default; opacity: .8; }
+#joinSel { width: auto; height: 42px; }

@@ -108,15 +108,31 @@ function selectDept() {
       <span class="dept-no">${i + 1}</span><span class="dept-code">${code}</span><span class="dept-name">${esc(d.name)}</span></button>`).join('')}</div>
     <div class="footer"><div>Devi Ahilya Vishwavidyalaya, Indore</div><div>© ${new Date().getFullYear()} All rights reserved.</div></div>
   </div></section>`;
-  $$('[data-dept]').forEach((b) => (b.onclick = () => {
-    const code = b.dataset.dept;
-    if (session && !session.user.super && session.user.dept !== code) {
-      if (!confirm(`You are signed in to ${session.user.dept}. Sign out and switch to ${code}?`)) return;
-      setSession(null);
-    }
-    setDept(code);
-    location.hash = session ? home() : '#/login';
-  }));
+  $$('[data-dept]').forEach((b) => (b.onclick = () => switchDept(b.dataset.dept)));
+}
+
+// Faculty can teach in several departments with one account
+// Navigate, and redraw even if the address is unchanged (e.g. switching department on the same page)
+function go(h) { if (location.hash === h) route(); else location.hash = h; }
+async function switchDept(code) {
+  if (session && session.user.role === 'faculty') {
+    let info;
+    try { info = await api('/my/departments'); } catch (e) { return toast(e.message, true); }
+    const mb = info.departments.find((x) => x.dept === code);
+    if (mb && mb.status === 'approved') { setDept(code); go(home()); toast('Showing ' + code + ' subjects'); return; }
+    if (mb && mb.status === 'pending') return toast('Your request to teach in ' + code + ' is awaiting approval', true);
+    if (mb && mb.status === 'rejected') return toast('Your request to teach in ' + code + ' was not approved', true);
+    if (!confirm('You do not teach in ' + code + ' yet. Send a request to the ' + code + ' administrator?')) return;
+    await run(() => api('/my/join', { method: 'POST', body: { dept: code } }), 'Request sent to the ' + code + ' administrator');
+    go(home());
+    return;
+  }
+  if (session && session.user.role === 'admin' && !session.user.super && session.user.dept !== code) {
+    if (!confirm(`You are the ${session.user.dept} administrator. Sign out and switch to ${code}?`)) return;
+    setSession(null);
+  }
+  setDept(code);
+  go(session ? home() : '#/login');
 }
 
 function landing() {
@@ -213,8 +229,14 @@ const table = (heads, rows) => rows.length
 const F = {};
 F.dashboard = async () => {
   const c = shell('dashboard');
-  const [s, appts] = await Promise.all([api('/my/stats'), api('/my/appointments')]);
-  c.innerHTML = `<div class="page-head"><div><h2>Welcome, ${esc(session.user.name)}</h2><p class="muted">Your teaching summary</p></div></div>
+  const [s, appts, info] = await Promise.all([api('/my/stats'), api('/my/appointments'), api('/my/departments')]);
+  const mine = info.departments, others = Object.keys(DEPTS).filter((k) => !mine.some((x) => x.dept === k));
+  c.innerHTML = `<div class="page-head"><div><h2>Welcome, ${esc(session.user.name)}</h2><p class="muted">Your teaching summary in <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)}</p></div></div>
+    <div class="panel"><h3>My departments</h3><div class="dept-tabs">
+      ${mine.map((x) => `<button class="dept-tab ${x.dept === DEPT ? 'on' : ''}" data-sw="${x.dept}" ${x.status !== 'approved' ? 'disabled' : ''}>
+        <b>${esc(x.dept)}</b> ${x.status === 'approved' ? (x.dept === DEPT ? '<span class="muted">(viewing)</span>' : '<span class="muted">switch →</span>') : badge(x.status)}</button>`).join('')}
+      ${others.length ? `<select id="joinSel"><option value="">+ Teach in another department…</option>${others.map((k) => `<option value="${k}">${k} – ${esc(DEPTS[k].name)}</option>`).join('')}</select>` : ''}
+    </div></div>
     <div class="stats">
       <div class="stat"><div class="n">${s.active_subjects}</div><div class="l">Active subjects</div></div>
       <div class="stat"><div class="n">${s.pending_offers}</div><div class="l">Offers awaiting reply</div></div>
@@ -223,6 +245,8 @@ F.dashboard = async () => {
     </div>
     <div class="panel"><h3>Recent appointments</h3>${table(['Subject', 'Programme', 'Session', 'Status'],
     appts.slice(0, 5).map((a) => `<tr><td>${esc(a.code)} – ${esc(a.subject_name)}</td><td>${esc(a.program)}</td><td>${esc(a.session)}</td><td>${badge(a.status)}</td></tr>`))}</div>`;
+  $$('[data-sw]').forEach((b) => (b.onclick = () => { if (b.dataset.sw !== DEPT) switchDept(b.dataset.sw); }));
+  if ($('#joinSel')) $('#joinSel').onchange = (e) => { if (e.target.value) switchDept(e.target.value); };
 };
 
 F.profile = async () => {
@@ -329,10 +353,10 @@ A.faculty = async (filter = 'pending') => {
   const rows = await api('/admin/faculty' + (filter === 'all' ? '' : '?status=' + filter));
   c.innerHTML = `<div class="page-head"><div><h2>Faculty</h2><p class="muted">PAN and account numbers are masked; click Show to reveal.</p></div></div>
     <div class="tabs">${['pending', 'approved', 'rejected', 'all'].map((t) => `<button data-tab="${t}" class="${t === filter ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
-    <div class="panel">${table(['Name', 'Contact', 'Designation / Org', 'Specialization', 'PAN', 'Bank', 'Status', ''],
+    <div class="panel">${table(['Name', 'Contact', 'Designation / Org', 'Also teaches in', 'PAN', 'Bank', 'Status', ''],
     rows.map((f) => `<tr><td><b>${esc(f.name)}</b>${f.reset_requested ? '<br><span class="badge pending">reset requested</span>' : ''}</td>
       <td>${esc(f.email)}<br><span class="muted">${esc(f.phone || '')}</span></td>
-      <td>${esc(f.designation || '')}<br><span class="muted">${esc(f.organization || '')}</span></td><td>${esc(f.specialization || '')}</td>
+      <td>${esc(f.designation || '')}<br><span class="muted">${esc(f.organization || '')}</span></td><td>${esc(f.other_depts || '—')}</td>
       <td><span data-pan="${f.id}">${esc(f.pan)}</span>${f.pan ? `<button class="reveal" data-rev="${f.id}">Show</button>` : ''}</td>
       <td>${esc(f.bank_name || '')}<br><span class="muted" data-acct="${f.id}">${esc(f.account_no)}</span> <span class="muted">${esc(f.ifsc || '')}</span></td>
       <td>${badge(f.status)}</td>

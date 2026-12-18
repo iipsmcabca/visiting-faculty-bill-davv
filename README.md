@@ -30,7 +30,12 @@ After you edit `Code.gs`, click **Deploy → Manage deployments → ✏️ Edit 
 
 ## Departments
 The first page asks the user to pick a department: **IIPS, IMS, SATHM or SOE**.
-- Faculty register under one department and can sign in only there.
+- **Faculty can teach in several departments with one account.** They keep one profile and one set of bank details. Each department approves them separately, through rows in the **Memberships** tab.
+  - Register under one department. To teach in another, sign in under that department, or pick it from **My departments** on the dashboard. A request goes to that department's admin.
+  - The department chosen controls what they see: its subjects, appointments, lecture log and bills only. Switching takes one click on the dashboard or the header chip.
+  - Bills are made per department, so an IIPS bill never includes IMS lectures.
+  - Admins see an **Also teaches in** column in their Faculty list.
+  - To change a faculty member's departments by hand, edit the **Memberships** tab (`dept` = IIPS/IMS/SATHM/SOE, `status` = pending/approved/rejected). The `dept` column in Users is only the faculty member's first department.
 - The admin created by `setup()` is the **super admin** (main administrator: `iipsmcabca@gmail.com`). If your super admin was created with another e-mail, run `updateSuperAdminEmail()` once in the Apps Script editor. The super admin can switch department using the chip in the header, and creates **department admins** from *Department Admins*.
 - A department admin sees only their own department's faculty, subjects, appointments, lectures and bills.
 - Letter numbers start with the department code, for example `IMS/VF/Jan-June2027/0001`.

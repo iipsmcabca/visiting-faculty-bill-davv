@@ -15,7 +15,7 @@
 const ADMIN_EMAIL = 'iipsmcabca@gmail.com'; // main (super) administrator
 const ADMIN_PASSWORD = ''; // set only while running setup(), then clear it again (never commit a real password)
 const DEPTS = ['IIPS', 'IMS', 'SATHM', 'SOE']; // department codes (must match the website's list)
-const SCHEMA_VERSION = '3';
+const SCHEMA_VERSION = '4';
 const SESSION_HOURS = 12;
 
 const TABLES = {
@@ -25,7 +25,9 @@ const TABLES = {
   Subjects: ['id', 'code', 'name', 'program', 'semester', 'created_at', 'dept'],
   Appointments: ['id', 'faculty_id', 'subject_id', 'session', 'rate_per_lecture', 'max_lectures', 'letter_no', 'status', 'created_at'],
   Lectures: ['id', 'appointment_id', 'lecture_date', 'hours', 'topic', 'status', 'remarks', 'created_at'],
-  Bills: ['id', 'faculty_id', 'period_from', 'period_to', 'total_lectures', 'total_amount', 'status', 'created_at'],
+  Bills: ['id', 'faculty_id', 'period_from', 'period_to', 'total_lectures', 'total_amount', 'status', 'created_at', 'dept'],
+  // A faculty member can teach in several departments: one row per (faculty, department), each approved separately
+  Memberships: ['id', 'user_id', 'dept', 'status', 'created_at', 'decided_by', 'decided_at'],
   BillItems: ['bill_id', 'lecture_id', 'amount'],
   Audit: ['at', 'user_id', 'email', 'dept', 'action', 'detail'],
 };
@@ -74,6 +76,14 @@ function ensureSchema() {
     sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
     sh.getRange(1, 1, sh.getMaxRows(), cols.length).setNumberFormat('@');
   });
+  // v4: give every existing faculty member a department membership (from their old dept/status)
+  CACHE = {};
+  rows('Users').filter((u) => u.role === 'faculty').forEach((u) => {
+    if (rows('Memberships').some((mb) => mb.user_id === u.id)) return;
+    if (u.dept) insert('Memberships', { user_id: u.id, dept: u.dept, status: u.status === 'approved' ? 'approved' : (u.status === 'rejected' ? 'rejected' : 'pending'), created_at: now() });
+    if (u.status === 'pending') update('Users', u, { status: 'approved' }); // account active; approval is now per department
+  });
+  CACHE = {};
   props.setProperty('SCHEMA', SCHEMA_VERSION);
 }
 
@@ -267,6 +277,17 @@ function audit(u, action, detail) {
     insert('Audit', { at: now(), user_id: u ? u.id : '', email: u ? u.email : '', dept: u ? (u.dept || (isSuper(u) ? 'ALL' : '')) : '', action, detail: String(detail || '').slice(0, 300) });
   } catch (e) { console.error('audit failed', e); }
 }
+// ---- department memberships (faculty) ----
+function membership(userId, dept) { return rows('Memberships').find((mb) => mb.user_id === userId && mb.dept === dept); }
+function memberships(userId) { return rows('Memberships').filter((mb) => mb.user_id === userId).map((mb) => ({ dept: mb.dept, status: mb.status })); }
+function requestJoin(u, dept) {
+  const mb = membership(u.id, dept);
+  if (mb) return mb.status;
+  insert('Memberships', { user_id: u.id, dept, status: 'pending', created_at: now() });
+  return 'requested';
+}
+function billDept(bl) { return bl.dept || (byId('Users', bl.faculty_id) || {}).dept || ''; }
+
 // ---- input validation ----
 function txt(v, max, label, required) {
   v = v == null ? '' : String(v).trim();
@@ -286,7 +307,7 @@ function limitHit(key, max, seconds) {
   c.put(key, String(n + 1), seconds);
   return false;
 }
-const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, dept: u.dept || '',
+const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, dept: u.role === 'admin' ? (u.dept || '') : '',
   super: isSuper(u), must_change: u.must_change === 'TRUE' });
 const mask = (v, keep) => { keep = keep || 4; v = v || ''; return v ? '•'.repeat(Math.max(0, v.length - keep)) + v.slice(-keep) : ''; };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -323,12 +344,13 @@ function route(method, path, b, query, token, dept) {
     if (!EMAIL_RE.test(email)) fail('Enter a valid e-mail');
     requireStrong(b.password, email);
     if (limitHit('reg:' + email, 5, 3600)) fail('Too many attempts. Try again later.', 429);
-    if (rows('Users').some((u) => u.email === email)) fail('An account with this e-mail already exists (it may be under another department)');
+    if (rows('Users').some((u) => u.email === email)) fail('You already have an account. Sign in under ' + dept + ' with it – a request to teach in ' + dept + ' will be sent to its administrator.');
     const salt = Utilities.getUuid();
-    insert('Users', { name, email, password_hash: hashPw(b.password, salt), salt, role: 'faculty', status: 'pending',
+    const nu = insert('Users', { name, email, password_hash: hashPw(b.password, salt), salt, role: 'faculty', status: 'approved',
       reset_requested: 'FALSE', created_at: now(), phone: txt(b.phone, 20, 'Mobile'), designation: txt(b.designation, 100, 'Designation'),
       organization: txt(b.organization, 150, 'Organization'), dept, must_change: 'FALSE', token_version: 0 });
-    return { ok: true, message: 'Registration submitted. You can sign in after the administrator approves your account.' };
+    insert('Memberships', { user_id: nu.id, dept, status: 'pending', created_at: now() });
+    return { ok: true, message: 'Registration submitted. You can sign in after the ' + dept + ' administrator approves your account.' };
   }
   if (method === 'POST' && path === '/auth/login') {
     const email = String(b.email || '').toLowerCase().trim();
@@ -338,20 +360,26 @@ function route(method, path, b, query, token, dept) {
     clearFails(email);
     if (!validDept) fail('Select your department on the first page');
     if (u.role !== 'admin' && u.role !== 'faculty') fail('This account has no valid role. Contact the main administrator.', 403);
-    if (!isSuper(u)) {
+    if (u.status === 'rejected') fail('This account is disabled. Contact the office.', 403);
+    if (u.role === 'admin' && !isSuper(u)) {
       if (!u.dept) fail('No department is set for this account. Contact the main administrator.', 403);
       if (DEPTS.indexOf(u.dept) < 0) fail('Unknown department "' + u.dept + '" on this account. Contact the main administrator.', 403);
       if (u.dept !== dept) fail('This account belongs to ' + u.dept + '. Go back and select ' + u.dept + ' on the first page.', 403);
     }
+    if (u.role === 'admin' && u.status !== 'approved') fail('This account is not active. Contact the main administrator.', 403);
+    if (u.role === 'faculty') {
+      const st = requestJoin(u, dept);
+      if (st === 'requested') fail('You do not teach in ' + dept + ' yet. A request has been sent to the ' + dept + ' administrator. You can sign in here after approval (your other departments still work).', 403);
+      if (st === 'pending') fail('Your request to teach in ' + dept + ' is awaiting the ' + dept + ' administrator\'s approval.', 403);
+      if (st === 'rejected') fail('Your request to teach in ' + dept + ' was not approved. Contact the ' + dept + ' office.', 403);
+    }
     if (u.role === 'admin') audit(u, 'login', dept);
-    if (u.status === 'pending') fail('Your registration is awaiting administrator approval', 403);
-    if (u.status === 'rejected') fail('Your registration was not approved. Contact the office.', 403);
     return { token: makeToken(u), user: pub(u) };
   }
   if (method === 'POST' && path === '/auth/forgot') {
     const fe = String(b.email || '').toLowerCase().trim().slice(0, 120);
     if (limitHit('forgot:' + fe, 3, 3600)) return { ok: true, message: 'If this e-mail is registered, the administrator will reset your password and share it with you.' };
-    const u = rows('Users').find((r) => r.email === fe && r.role === 'faculty' && r.dept === dept);
+    const u = rows('Users').find((r) => r.email === fe && r.role === 'faculty');
     if (u) update('Users', u, { reset_requested: 'TRUE' });
     return { ok: true, message: 'If this e-mail is registered, the administrator will reset your password and share it with you.' };
   }
@@ -359,8 +387,17 @@ function route(method, path, b, query, token, dept) {
   // ---- any signed-in user ----
   const me = currentUser(token);
   const sup = isSuper(me);
-  if (!sup && (!me.dept || me.dept !== dept)) fail('This account belongs to ' + (me.dept || 'no department') + '.', 403);
-  const D = sup ? (validDept ? dept : '') : me.dept;
+  let D;
+  if (sup) D = validDept ? dept : '';
+  else if (me.role === 'admin') {
+    if (!me.dept || me.dept !== dept) fail('This account belongs to ' + (me.dept || 'no department') + '.', 403);
+    D = me.dept;
+  } else {
+    D = validDept ? dept : '';
+    const free = ['/me', '/me/password', '/my/departments', '/my/join', '/profile'].indexOf(path) >= 0;
+    const mb = D && membership(me.id, D);
+    if (!free && !(mb && mb.status === 'approved')) fail('You are not approved to teach in ' + (D || 'this department') + ' yet.', 403);
+  }
   if (me.must_change === 'TRUE' && path !== '/me' && path !== '/me/password') fail('Please change your temporary password first.', 428);
   if (!D) fail('Select a department first');
   const inD = (v) => v === D;
@@ -379,12 +416,12 @@ function route(method, path, b, query, token, dept) {
     if (!bill) fail('Bill not found', 404);
     const f = byId('Users', bill.faculty_id);
     if (me.role !== 'admin' && bill.faculty_id !== me.id) fail('Not allowed', 403);
-    if (me.role === 'admin' && !inD(f.dept)) fail('Not allowed', 403);
+    if (me.role === 'admin' && !inD(billDept(bill))) fail('Not allowed', 403);
     const items = rows('BillItems').filter((i) => i.bill_id === bill.id).map((i) => {
       const l = lectureView(byId('Lectures', i.lecture_id));
       return { lecture_date: l.lecture_date, hours: l.hours, topic: l.topic, amount: i.amount, code: l.code, subject_name: l.subject_name, program: l.program };
     }).sort((p, q) => p.lecture_date.localeCompare(q.lecture_date));
-    return Object.assign(clean(f), clean(bill), { faculty_name: f.name, dept: f.dept, items });
+    return Object.assign(clean(f), clean(bill), { faculty_name: f.name, dept: billDept(bill), items });
   }
   if ((x = m(/^\/appointments\/(\d+)$/)) && method === 'GET') {
     const a = byId('Appointments', x[1]);
@@ -398,7 +435,14 @@ function route(method, path, b, query, token, dept) {
   // ---- faculty ----
   if (path.startsWith('/my/') || path === '/profile') {
     if (me.role !== 'faculty') fail('Not allowed', 403);
-    const myAppts = () => rows('Appointments').filter((a) => a.faculty_id === me.id);
+    const myAppts = () => rows('Appointments').filter((a) => a.faculty_id === me.id && apptView(a).dept === D);
+    if (path === '/my/departments') return { current: D, departments: memberships(me.id) };
+    if (path === '/my/join' && method === 'POST') {
+      const jd = String(b.dept || '').toUpperCase();
+      if (DEPTS.indexOf(jd) < 0) fail('Choose a department');
+      const st = requestJoin(me, jd);
+      return { ok: true, status: st === 'requested' ? 'pending' : st };
+    }
     if (path === '/profile' && method === 'GET') return clean(me);
     if (path === '/profile' && method === 'PUT') {
       if (b.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(String(b.pan).toUpperCase())) fail('PAN format looks wrong (e.g. ABCDE1234F)');
@@ -418,13 +462,13 @@ function route(method, path, b, query, token, dept) {
         active_subjects: ap.filter((a) => a.status === 'accepted').length,
         pending_offers: ap.filter((a) => a.status === 'offered').length,
         lectures: rows('Lectures').filter((l) => ids.includes(l.appointment_id)).length,
-        paid: rows('Bills').filter((bl) => bl.faculty_id === me.id && bl.status === 'paid').reduce((s, bl) => s + bl.total_amount, 0),
+        paid: rows('Bills').filter((bl) => bl.faculty_id === me.id && billDept(bl) === D && bl.status === 'paid').reduce((s, bl) => s + bl.total_amount, 0),
       };
     }
     if (path === '/my/appointments') return myAppts().map(apptView).sort(desc('created_at')).map(clean);
     if ((x = m(/^\/my\/appointments\/(\d+)\/respond$/))) {
       const a = byId('Appointments', x[1]);
-      if (!a || a.faculty_id !== me.id || a.status !== 'offered') fail('Appointment not found or already answered', 404);
+      if (!a || a.faculty_id !== me.id || a.status !== 'offered' || apptView(a).dept !== D) fail('Appointment not found or already answered', 404);
       update('Appointments', a, { status: b.accept ? 'accepted' : 'declined' });
       return { ok: true };
     }
@@ -441,6 +485,7 @@ function route(method, path, b, query, token, dept) {
       const a0 = byId('Appointments', b.appointment_id);
       if (!a0 || a0.faculty_id !== me.id) fail('Appointment not found', 404);
       const a = apptView(a0);
+      if (a.dept !== D) fail('This subject belongs to ' + a.dept + '. Switch department to log it.');
       if (a.status !== 'accepted') fail('You can log lectures only for accepted appointments');
       if (a.max_lectures && a.lectures_logged >= a.max_lectures) fail('Lecture limit of ' + a.max_lectures + ' reached for this subject');
       if (rows('Lectures').some((l) => l.appointment_id === a.id && l.lecture_date === b.lecture_date && l.topic === topic)) fail('This lecture is already logged');
@@ -454,17 +499,22 @@ function route(method, path, b, query, token, dept) {
       removeRows('Lectures', (r) => r.id === l.id);
       return { ok: true };
     }
-    if (path === '/my/bills') return rows('Bills').filter((bl) => bl.faculty_id === me.id).sort(desc('created_at')).map(clean);
+    if (path === '/my/bills') return rows('Bills').filter((bl) => bl.faculty_id === me.id && billDept(bl) === D).sort(desc('created_at')).map(clean);
   }
 
   // ---- admin ----
   if (path.startsWith('/admin/')) {
     if (me.role !== 'admin') fail('Not allowed', 403);
-    const faculty = () => rows('Users').filter((u) => u.role === 'faculty' && inD(u.dept));
-    const deptFac = (id) => { const u = byId('Users', id); if (!u || u.role !== 'faculty' || !inD(u.dept)) fail('Not found', 404); return u; };
+    // faculty of this department = users with a membership row for D (status comes from the membership)
+    const faculty = () => rows('Memberships').filter((mb) => inD(mb.dept)).map((mb) => {
+      const u = byId('Users', mb.user_id);
+      return u && u.role === 'faculty' ? Object.assign({}, u, { status: mb.status, _mb: mb, joined_at: mb.created_at,
+        other_depts: memberships(u.id).filter((x) => x.dept !== D && x.status === 'approved').map((x) => x.dept).join(', ') }) : null;
+    }).filter(Boolean);
+    const deptFac = (id) => { const f = faculty().find((u) => u.id === Number(id)); if (!f) fail('Not found', 404); return f; };
     const deptAppts = () => rows('Appointments').map(apptView).filter((a) => inD(a.dept));
     const deptLecs = () => rows('Lectures').map(lectureView).filter((l) => inD(l.dept));
-    const deptBills = () => rows('Bills').filter((bl) => inD((byId('Users', bl.faculty_id) || {}).dept));
+    const deptBills = () => rows('Bills').filter((bl) => inD(billDept(bl)));
     const deptSubjects = () => rows('Subjects').filter((sb) => inD(sb.dept));
 
     // super admin: manage department admins
@@ -504,8 +554,8 @@ function route(method, path, b, query, token, dept) {
       unpaid_amount: deptBills().filter((bl) => bl.status !== 'paid').reduce((s, bl) => s + bl.total_amount, 0),
     };
     if (path === '/admin/faculty') {
-      return faculty().filter((u) => !query.status || u.status === query.status).sort(desc('created_at'))
-        .map((u) => Object.assign(clean(u), { pan: mask(u.pan), account_no: mask(u.account_no), reset_requested: u.reset_requested === 'TRUE' }));
+      return faculty().filter((u) => !query.status || u.status === query.status).sort(desc('joined_at'))
+        .map((u) => Object.assign(clean(u), { _mb: undefined, pan: mask(u.pan), account_no: mask(u.account_no), reset_requested: u.reset_requested === 'TRUE' }));
     }
     if ((x = m(/^\/admin\/faculty\/(\d+)\/reveal$/))) { const u = deptFac(x[1]); audit(me, 'reveal_bank_pan', u.email); return { pan: u.pan, account_no: u.account_no }; }
     if ((x = m(/^\/admin\/faculty\/(\d+)\/reset-password$/))) {
@@ -518,8 +568,8 @@ function route(method, path, b, query, token, dept) {
     if ((x = m(/^\/admin\/faculty\/(\d+)$/)) && method === 'PATCH') {
       if (['pending', 'approved', 'rejected'].indexOf(b.status) < 0) fail('Invalid status');
       const u = deptFac(x[1]);
-      update('Users', u, b.status === 'approved' ? { status: b.status } : { status: b.status, token_version: (u.token_version || 0) + 1 });
-      audit(me, 'faculty_' + b.status, u.email);
+      update('Memberships', u._mb, { status: b.status, decided_by: me.email, decided_at: now() });
+      audit(me, 'faculty_' + b.status, u.email + ' in ' + D);
       return { ok: true };
     }
 
@@ -547,7 +597,7 @@ function route(method, path, b, query, token, dept) {
       const rate = num(b.rate_per_lecture, 1, 100000, 'Rate per lecture', true);
       const maxL = num(b.max_lectures, 1, 500, 'Max lectures', false);
       const f = deptFac(b.faculty_id);
-      if (f.status !== 'approved') fail('Faculty must be approved first');
+      if (f.status !== 'approved') fail('Faculty must be approved in ' + D + ' first');
       const sb = byId('Subjects', b.subject_id);
       if (!sb || !inD(sb.dept)) fail('Subject not found');
       const id = nextId('Appointments'), session = sessionTxt;
@@ -579,12 +629,12 @@ function route(method, path, b, query, token, dept) {
       if (!b.faculty_id || !b.period_from || !b.period_to) fail('Faculty and period are required');
       deptFac(b.faculty_id);
       const billed = rows('BillItems').map((i) => i.lecture_id);
-      const lecs = rows('Lectures').map(lectureView).filter((l) => l.faculty_id === Number(b.faculty_id) && l.status === 'verified'
+      const lecs = rows('Lectures').map(lectureView).filter((l) => l.faculty_id === Number(b.faculty_id) && l.dept === D && l.status === 'verified'
         && l.lecture_date >= b.period_from && l.lecture_date <= b.period_to && billed.indexOf(l.id) < 0);
       if (!lecs.length) fail('No verified, unbilled lectures in this period');
       const total = lecs.reduce((s, l) => s + Number(l.rate_per_lecture), 0);
       const bill = insert('Bills', { faculty_id: Number(b.faculty_id), period_from: b.period_from, period_to: b.period_to,
-        total_lectures: lecs.length, total_amount: total, status: 'generated', created_at: now() });
+        total_lectures: lecs.length, total_amount: total, status: 'generated', created_at: now(), dept: D });
       const sh = sheet('BillItems');
       const values = lecs.map((l) => [bill.id, l.id, l.rate_per_lecture]);
       sh.getRange(sh.getLastRow() + 1, 1, values.length, 3).setNumberFormat('@').setValues(values.map((r) => r.map(String)));
@@ -594,14 +644,14 @@ function route(method, path, b, query, token, dept) {
     }
     if ((x = m(/^\/admin\/bills\/(\d+)$/)) && method === 'PATCH') {
       if (['generated', 'approved', 'paid'].indexOf(b.status) < 0) fail('Invalid status');
-      const bl = byId('Bills', x[1]); if (!bl || !inD((byId('Users', bl.faculty_id) || {}).dept)) fail('Not found', 404);
+      const bl = byId('Bills', x[1]); if (!bl || !inD(billDept(bl))) fail('Not found', 404);
       update('Bills', bl, { status: b.status });
       audit(me, 'bill_' + b.status, '#' + bl.id);
       return { ok: true };
     }
     if ((x = m(/^\/admin\/bills\/(\d+)$/)) && method === 'DELETE') {
       const bl = byId('Bills', x[1]);
-      if (!bl || !inD((byId('Users', bl.faculty_id) || {}).dept)) fail('Not found', 404);
+      if (!bl || !inD(billDept(bl))) fail('Not found', 404);
       if (bl.status !== 'generated') fail('Only bills that are not yet approved can be cancelled');
       removeRows('BillItems', (i) => i.bill_id === bl.id);
       removeRows('Bills', (r) => r.id === bl.id);
