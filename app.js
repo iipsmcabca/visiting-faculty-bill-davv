@@ -65,6 +65,23 @@ function toast(msg, err = false) {
   clearTimeout(t._h); t._h = setTimeout(() => (t.className = 'toast'), 3200);
 }
 
+// Pop-up dialog: modal({ title, text, buttons: [{ label, primary, onClick }] })
+function modal({ title, text, buttons, ok }) {
+  closeModal();
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-bg'; wrap.id = 'modal';
+  wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+    <div class="modal-icon ${ok ? 'ok' : ''}">${ok ? '✓' : '!'}</div><h3 id="mTitle">${esc(title)}</h3><p>${esc(text)}</p>
+    <div class="modal-actions">${buttons.map((b, i) => `<button class="btn ${b.primary ? '' : 'ghost'}" data-mb="${i}">${esc(b.label)}</button>`).join('')}</div></div>`;
+  document.body.appendChild(wrap);
+  buttons.forEach((b, i) => (wrap.querySelector(`[data-mb="${i}"]`).onclick = () => { closeModal(); if (b.onClick) b.onClick(); }));
+  wrap.onclick = (e) => { if (e.target === wrap) closeModal(); };
+  document.addEventListener('keydown', escClose);
+  wrap.querySelector('.btn').focus();
+}
+function escClose(e) { if (e.key === 'Escape') closeModal(); }
+function closeModal() { const m = document.getElementById('modal'); if (m) m.remove(); document.removeEventListener('keydown', escClose); }
+
 async function api(path, opts = {}) {
   if (!window.API_URL || API_URL.includes('PASTE')) throw new Error('Backend not configured: set API_URL in config.js');
   const [p, qs] = path.split('?');
@@ -80,7 +97,7 @@ async function api(path, opts = {}) {
   } catch (e) { throw new Error('Could not reach the server. Check your connection and try again.'); }
   if (data.status === 401 && session) { setSession(null); location.hash = '#/login'; }
   if (data.status === 428 && session) { session.user.must_change = true; setSession(session); location.hash = home(); }
-  if (data.error) throw new Error(data.error);
+  if (data.error) { const err = new Error(data.error); err.data = data; throw err; }
   return data;
 }
 const run = async (fn, okMsg) => { try { const r = await fn(); if (okMsg) toast(okMsg); return r; } catch (e) { toast(e.message, true); throw e; } };
@@ -161,12 +178,38 @@ function login() {
     </div></div>`;
   $('#f').onsubmit = async (e) => {
     e.preventDefault();
-    const r = await run(() => api('/auth/login', { method: 'POST', body: formData(e.target) }));
+    const fd = formData(e.target);
+    let r;
+    try { r = await api('/auth/login', { method: 'POST', body: fd }); } catch (err) {
+      const dd = err.data || {};
+      if (dd.wrong_dept) return wrongDeptPopup(fd, dd.can_request);
+      if (dd.request_sent) return modal({ title: 'Request sent', text: err.message, ok: true, buttons: [{ label: 'OK', primary: true }] });
+      return toast(err.message, true);
+    }
     setSession(r);
     if (r.user.dept) setDept(r.user.dept);
     if (r.user.must_change) toast('Please set a new password before continuing');
     location.hash = home();
   };
+}
+
+function wrongDeptPopup(fd, canRequest) {
+  const buttons = [
+    { label: 'Change department', primary: true, onClick: () => { location.hash = '#/'; } },
+    { label: 'Try again' },
+  ];
+  if (canRequest) buttons.push({ label: `Request to teach in ${DEPT}`, onClick: async () => {
+    try { await api('/auth/login', { method: 'POST', body: Object.assign({}, fd, { request_join: true }) }); } catch (err) {
+      const dd = err.data || {};
+      modal({ title: dd.request_sent ? 'Request sent' : 'Could not send request', text: err.message, ok: !!dd.request_sent, buttons: [{ label: 'OK', primary: true }] });
+    }
+  } });
+  modal({
+    title: `Couldn't sign in to ${DEPT}`,
+    text: `Your account could not be opened in ${DEPT}. You may have selected the wrong department, or some details may differ. Please check the department and try again.`
+      + (canRequest ? ` If you also teach in ${DEPT}, you can request access.` : ''),
+    buttons,
+  });
 }
 
 function register() {

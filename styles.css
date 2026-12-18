@@ -139,3 +139,12 @@ a.small-link { display: inline-block; }
 .dept-tab.on { border-color: var(--blue); background: #eef3ff; color: var(--blue); }
 .dept-tab:disabled { cursor: default; opacity: .8; }
 #joinSel { width: auto; height: 42px; }
+
+/* pop-up */
+.modal-bg { position: fixed; inset: 0; background: rgba(17,24,39,.55); display: grid; place-items: center; z-index: 100; padding: 16px; }
+.modal { background: #fff; border-radius: 16px; max-width: 440px; width: 100%; padding: 28px; text-align: center; box-shadow: 0 25px 60px rgba(0,0,0,.3); }
+.modal-icon { width: 48px; height: 48px; border-radius: 50%; background: #fef3c7; color: var(--warn); font-weight: 800; font-size: 24px; display: grid; place-items: center; margin: 0 auto 12px; }
+.modal h3 { margin: 0 0 8px; font-size: 19px; }
+.modal p { color: #374151; line-height: 1.5; margin: 0 0 20px; font-size: 15px; }
+.modal-actions { display: flex; flex-direction: column; gap: 8px; }
+.modal-icon.ok { background: #dcfce7; color: var(--ok); }

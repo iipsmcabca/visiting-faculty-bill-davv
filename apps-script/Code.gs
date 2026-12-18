@@ -115,7 +115,7 @@ function doPost(e) {
     const out = route(req.method || 'GET', req.path || '', req.body || {}, req.query || {}, req.token, String(req.dept || '').toUpperCase());
     return json(out);
   } catch (err) {
-    if (err && err.http) return json({ error: err.message, status: err.http });
+    if (err && err.http) return json(Object.assign({ error: err.message, status: err.http }, err.extra || {}));
     console.error(err);
     return json({ error: 'Server error: ' + (err && err.message), status: 500 });
   } finally {
@@ -124,7 +124,9 @@ function doPost(e) {
 }
 
 function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
-function fail(msg, code) { const e = new Error(msg); e.http = code || 400; throw e; }
+function fail(msg, code, extra) { const e = new Error(msg); e.http = code || 400; e.extra = extra; throw e; }
+// Never reveal which department an account belongs to
+const WRONG_DEPT = 'This account cannot sign in to the selected department. You may have chosen the wrong department, or some details may differ.';
 
 // ================= sheet helpers =================
 let CACHE = {};
@@ -362,14 +364,14 @@ function route(method, path, b, query, token, dept) {
     if (u.role !== 'admin' && u.role !== 'faculty') fail('This account has no valid role. Contact the main administrator.', 403);
     if (u.status === 'rejected') fail('This account is disabled. Contact the office.', 403);
     if (u.role === 'admin' && !isSuper(u)) {
-      if (!u.dept) fail('No department is set for this account. Contact the main administrator.', 403);
-      if (DEPTS.indexOf(u.dept) < 0) fail('Unknown department "' + u.dept + '" on this account. Contact the main administrator.', 403);
-      if (u.dept !== dept) fail('This account belongs to ' + u.dept + '. Go back and select ' + u.dept + ' on the first page.', 403);
+      if (!u.dept || DEPTS.indexOf(u.dept) < 0 || u.dept !== dept) fail(WRONG_DEPT, 403, { wrong_dept: true });
     }
     if (u.role === 'admin' && u.status !== 'approved') fail('This account is not active. Contact the main administrator.', 403);
     if (u.role === 'faculty') {
+      const existing = membership(u.id, dept);
+      if (!existing && !b.request_join) fail(WRONG_DEPT, 403, { wrong_dept: true, can_request: true });
       const st = requestJoin(u, dept);
-      if (st === 'requested') fail('You do not teach in ' + dept + ' yet. A request has been sent to the ' + dept + ' administrator. You can sign in here after approval (your other departments still work).', 403);
+      if (st === 'requested') fail('Your request to teach in ' + dept + ' has been sent to its administrator. You can sign in here after approval.', 403, { request_sent: true });
       if (st === 'pending') fail('Your request to teach in ' + dept + ' is awaiting the ' + dept + ' administrator\'s approval.', 403);
       if (st === 'rejected') fail('Your request to teach in ' + dept + ' was not approved. Contact the ' + dept + ' office.', 403);
     }
@@ -390,7 +392,7 @@ function route(method, path, b, query, token, dept) {
   let D;
   if (sup) D = validDept ? dept : '';
   else if (me.role === 'admin') {
-    if (!me.dept || me.dept !== dept) fail('This account belongs to ' + (me.dept || 'no department') + '.', 403);
+    if (!me.dept || me.dept !== dept) fail(WRONG_DEPT, 403, { wrong_dept: true });
     D = me.dept;
   } else {
     D = validDept ? dept : '';
