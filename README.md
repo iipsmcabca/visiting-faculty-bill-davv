@@ -40,12 +40,32 @@ The first page asks the user to pick a department: **IIPS, IMS, SATHM or SOE**.
 Faculty registers → admin approves → admin adds subjects → admin issues an appointment (letter is generated automatically) → faculty accepts → faculty logs lectures → admin verifies → admin generates the bill for a period (a lecture can never be billed twice) → approve → mark paid. Bills and letters can be printed.
 
 ## Security notes
-- Passwords are never stored. Only a PBKDF2-HMAC-SHA256 hash (1000 iterations, random salt for each user) is kept. Hashes from older versions are upgraded automatically at the next sign-in.
-- After 5 wrong passwords, that e-mail is locked out for 15 minutes.
-- Sessions are HMAC-signed tokens that last 12 hours, signed with a random secret kept in Script Properties. The browser stores only the token, never the password.
-- The admin sees PAN and account numbers masked and clicks to reveal them.
-- Typed values that start with `= + - @` are stored as plain text, never as formulas.
-- Anyone with edit access to the Google Sheet can see all the data, so keep it shared with the office only.
+**Passwords**
+- Rules: at least 10 characters, with upper-case, lower-case, a number and a symbol. Common words (password, admin, davv, iips…), the user's e-mail name and 4 repeated characters are rejected.
+- Only a PBKDF2-HMAC-SHA256 hash is stored, with 1000 iterations and a random salt for each user. Old hashes are upgraded automatically at the next sign-in.
+- Temporary passwords (for new admins and resets) are random. The user **must change one** before anything else works.
+
+**Sessions**
+- Signed tokens last at most 12 hours. A password change or reset, or a rejected registration, ends every existing session for that account.
+- The browser keeps the session only in that tab (`sessionStorage`), so it ends when the browser closes. It signs out automatically after 30 minutes idle.
+
+**Access**
+- Only `ADMIN_EMAIL` (iipsmcabca@gmail.com) can be super admin.
+- Every other account needs a valid `dept` (IIPS / IMS / SATHM / SOE). Lower-case and extra spaces are accepted. An empty or unknown department is refused.
+- Department admins can only read or change their own department's records. Faculty can only see their own.
+
+**Abuse limits**
+- After 5 wrong passwords, that e-mail is locked for 15 minutes.
+- Forgot Password allows 3 requests per hour per e-mail. Registration allows 5 attempts per hour per e-mail.
+- Every input has a length or range check, and values starting with `= + - @` are stored as text, never formulas.
+
+**Audit log**
+- The **Audit** tab records admin sign-ins and every admin action: approvals, admins created, password resets, PAN and bank reveals, appointments and bills.
+
+**Website**
+- A Content Security Policy allows scripts only from this site and connections only to Google Apps Script. There is no inline JavaScript, and no referrer is sent.
+
+**Keep the Google Sheet private.** Anyone with edit access to it can change the data. Share it only with the main administrator.
 
 ## Releasing frontend changes
 After you change `app.js`, `styles.css` or `config.js`, increase the `?v=` number on their links in `index.html`. Otherwise browsers may keep running the old copy.

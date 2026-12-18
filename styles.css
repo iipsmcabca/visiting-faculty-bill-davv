@@ -130,3 +130,6 @@ td.num, th.num { text-align: right; }
 .dept-name { font-size: 13px; color: var(--muted); line-height: 1.3; }
 .dept-chip { background: #eef3ff; color: var(--blue); font-weight: 700; font-size: 12px; padding: 4px 10px; border-radius: 999px; }
 @media (max-width: 800px) { .dept-grid { grid-template-columns: 1fr; } }
+
+a.small-link { display: inline-block; }
+.field small { display: block; margin-top: 4px; font-size: 12px; }

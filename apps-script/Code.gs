@@ -15,20 +15,21 @@
 const ADMIN_EMAIL = 'iipsmcabca@gmail.com'; // main (super) administrator
 const ADMIN_PASSWORD = ''; // set only while running setup(), then clear it again (never commit a real password)
 const DEPTS = ['IIPS', 'IMS', 'SATHM', 'SOE']; // department codes (must match the website's list)
-const SCHEMA_VERSION = '2';
-const TOKEN_HOURS = 12;
+const SCHEMA_VERSION = '3';
+const SESSION_HOURS = 12;
 
 const TABLES = {
   Users: ['id', 'name', 'email', 'password_hash', 'salt', 'role', 'status', 'reset_requested', 'created_at',
     'phone', 'designation', 'organization', 'qualification', 'specialization', 'experience_years', 'address',
-    'pan', 'bank_name', 'account_no', 'ifsc', 'updated_at', 'dept'],
+    'pan', 'bank_name', 'account_no', 'ifsc', 'updated_at', 'dept', 'must_change', 'token_version'],
   Subjects: ['id', 'code', 'name', 'program', 'semester', 'created_at', 'dept'],
   Appointments: ['id', 'faculty_id', 'subject_id', 'session', 'rate_per_lecture', 'max_lectures', 'letter_no', 'status', 'created_at'],
   Lectures: ['id', 'appointment_id', 'lecture_date', 'hours', 'topic', 'status', 'remarks', 'created_at'],
   Bills: ['id', 'faculty_id', 'period_from', 'period_to', 'total_lectures', 'total_amount', 'status', 'created_at'],
   BillItems: ['bill_id', 'lecture_id', 'amount'],
+  Audit: ['at', 'user_id', 'email', 'dept', 'action', 'detail'],
 };
-const NUMERIC = ['id', 'faculty_id', 'subject_id', 'appointment_id', 'bill_id', 'lecture_id', 'rate_per_lecture', 'max_lectures',
+const NUMERIC = ['token_version', 'user_id', 'id', 'faculty_id', 'subject_id', 'appointment_id', 'bill_id', 'lecture_id', 'rate_per_lecture', 'max_lectures',
   'hours', 'total_lectures', 'total_amount', 'amount', 'experience_years'];
 
 // ================= setup =================
@@ -48,7 +49,8 @@ function setup() {
   if (!props.getProperty('SECRET')) props.setProperty('SECRET', Utilities.getUuid() + Utilities.getUuid());
   const users = rows('Users');
   if (!users.some((u) => u.role === 'admin')) {
-    if (!ADMIN_PASSWORD || ADMIN_PASSWORD.length < 10) throw new Error('Set ADMIN_PASSWORD (min 10 characters) before running setup()');
+    const why = pwProblem(ADMIN_PASSWORD, ADMIN_EMAIL);
+    if (why) throw new Error('ADMIN_PASSWORD: ' + why);
     const salt = Utilities.getUuid();
     insert('Users', { name: 'Administrator', email: ADMIN_EMAIL.toLowerCase(), password_hash: hashPw(ADMIN_PASSWORD, salt), salt,
       role: 'admin', status: 'approved', reset_requested: 'FALSE', created_at: now() });
@@ -62,8 +64,12 @@ function ensureSchema() {
   if (props.getProperty('SCHEMA') === SCHEMA_VERSION) return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   Object.keys(TABLES).forEach((name) => {
-    const sh = ss.getSheetByName(name);
-    if (!sh) throw new Error('Tab "' + name + '" is missing. Run setup() in the Apps Script editor.');
+    let sh = ss.getSheetByName(name);
+    if (!sh) {
+      if (name === 'Users') throw new Error('Tab "Users" is missing. Run setup() in the Apps Script editor.');
+      sh = ss.insertSheet(name);
+      sh.setFrozenRows(1);
+    }
     const cols = TABLES[name];
     sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
     sh.getRange(1, 1, sh.getMaxRows(), cols.length).setNumberFormat('@');
@@ -76,7 +82,7 @@ function ensureSchema() {
 function updateSuperAdminEmail() {
   CACHE = {};
   const email = ADMIN_EMAIL.toLowerCase().trim();
-  const sup = rows('Users').find((u) => u.role === 'admin' && !u.dept);
+  const sup = rows('Users').find((u) => isSuper(u)) || rows('Users').find((u) => u.role === 'admin' && !u.dept);
   if (!sup) throw new Error('No super admin found. Run setup() first.');
   const clash = rows('Users').find((u) => u.email === email && u.id !== sup.id);
   if (clash) throw new Error(email + ' is already used by another account (id ' + clash.id + ').');
@@ -120,7 +126,12 @@ function rows(name) {
   const data = last < 2 ? [] : sh.getRange(2, 1, last - 1, cols.length).getDisplayValues();
   const out = data.map((r, i) => {
     const o = { _row: i + 2 };
-    cols.forEach((c, j) => { o[c] = NUMERIC.includes(c) ? (r[j] === '' ? null : Number(r[j])) : r[j]; });
+    cols.forEach((c, j) => {
+      let v = NUMERIC.includes(c) ? (r[j] === '' ? null : Number(r[j])) : r[j];
+      if (c === 'dept') v = String(v || '').trim().toUpperCase();
+      if (c === 'email' || c === 'role' || c === 'status') v = String(v || '').trim().toLowerCase();
+      o[c] = v;
+    });
     return o;
   }).filter((o) => o[cols[0]] !== null && o[cols[0]] !== '');
   CACHE[name] = out;
@@ -208,21 +219,75 @@ function sign(data) {
   return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(data, secret));
 }
 function makeToken(u) {
-  const p = Utilities.base64EncodeWebSafe(JSON.stringify({ id: u.id, exp: Date.now() + TOKEN_HOURS * 3600e3 }));
+  const p = Utilities.base64EncodeWebSafe(JSON.stringify({ id: u.id, v: u.token_version || 0, exp: Date.now() + SESSION_HOURS * 3600e3 }));
   return p + '.' + sign(p);
 }
 function currentUser(token, role) {
   if (!token) fail('Not signed in', 401);
   const [p, s] = String(token).split('.');
-  if (!p || sign(p) !== s) fail('Session expired, sign in again', 401);
+  if (!p || !s || !safeEqual(sign(p), s)) fail('Session expired, sign in again', 401);
   const payload = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(p)).getDataAsString());
   if (payload.exp < Date.now()) fail('Session expired, sign in again', 401);
   const u = byId('Users', payload.id);
   if (!u || u.status !== 'approved') fail('Account not found', 401);
+  if ((payload.v || 0) !== (u.token_version || 0)) fail('Your password was changed. Please sign in again.', 401);
   if (role && u.role !== role) fail('Not allowed', 403);
   return u;
 }
-const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, dept: u.dept || '', super: u.role === 'admin' && !u.dept });
+// ---- strong password rules ----
+const COMMON_PW = ['password', 'passw0rd', '12345678', '123456789', 'qwerty', 'iloveyou', 'admin', 'welcome', 'iips', 'davv', 'indore', 'faculty'];
+function pwProblem(pw, email) {
+  pw = String(pw || '');
+  if (pw.length < 10) return 'Password must be at least 10 characters';
+  if (pw.length > 128) return 'Password is too long';
+  if (!/[a-z]/.test(pw) || !/[A-Z]/.test(pw) || !/[0-9]/.test(pw) || !/[^A-Za-z0-9]/.test(pw))
+    return 'Password must include upper-case, lower-case, a number and a symbol';
+  const low = pw.toLowerCase();
+  if (COMMON_PW.some((w) => low.indexOf(w) >= 0)) return 'Password is too easy to guess';
+  const local = String(email || '').toLowerCase().split('@')[0];
+  if (local.length >= 4 && low.indexOf(local) >= 0) return 'Password must not contain your e-mail name';
+  if (/(.)\1\1\1/.test(pw)) return 'Password must not repeat the same character 4 times';
+  return '';
+}
+function requireStrong(pw, email) { const w = pwProblem(pw, email); if (w) fail(w); }
+function tempPassword() {
+  const h = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  const up = 'ABCDEFGHJKLMNPQRSTUVWXYZ', sym = '!@#$%*?';
+  const pick = (set, i) => set[parseInt(h.substr(i, 2), 16) % set.length];
+  return 'Vf' + pick(up, 0) + h.substr(2, 8) + pick(sym, 10) + pick(up, 12) + (parseInt(h.substr(14, 2), 16) % 90 + 10);
+}
+function setPassword(u, pw, mustChange) {
+  const salt = Utilities.getUuid();
+  update('Users', u, { password_hash: hashPw(pw, salt), salt, must_change: mustChange ? 'TRUE' : 'FALSE',
+    token_version: (u.token_version || 0) + 1, reset_requested: 'FALSE' }); // old sessions stop working
+}
+function isSuper(u) { return !!u && u.role === 'admin' && u.email === ADMIN_EMAIL.toLowerCase().trim(); }
+function audit(u, action, detail) {
+  try {
+    insert('Audit', { at: now(), user_id: u ? u.id : '', email: u ? u.email : '', dept: u ? (u.dept || (isSuper(u) ? 'ALL' : '')) : '', action, detail: String(detail || '').slice(0, 300) });
+  } catch (e) { console.error('audit failed', e); }
+}
+// ---- input validation ----
+function txt(v, max, label, required) {
+  v = v == null ? '' : String(v).trim();
+  if (required && !v) fail(label + ' is required');
+  if (v.length > max) fail(label + ' is too long (max ' + max + ' characters)');
+  return v;
+}
+function num(v, min, max, label, required) {
+  if ((v === '' || v == null) && !required) return '';
+  const n = Number(v);
+  if (!isFinite(n) || n < min || n > max) fail(label + ' must be between ' + min + ' and ' + max);
+  return n;
+}
+function limitHit(key, max, seconds) {
+  const c = CacheService.getScriptCache(), n = Number(c.get(key) || 0);
+  if (n >= max) return true;
+  c.put(key, String(n + 1), seconds);
+  return false;
+}
+const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, dept: u.dept || '',
+  super: isSuper(u), must_change: u.must_change === 'TRUE' });
 const mask = (v, keep) => { keep = keep || 4; v = v || ''; return v ? '•'.repeat(Math.max(0, v.length - keep)) + v.slice(-keep) : ''; };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -253,14 +318,16 @@ function route(method, path, b, query, token, dept) {
   // ---- public ----
   if (method === 'POST' && path === '/auth/register') {
     if (!validDept) fail('Select your department on the first page');
-    if (!b.name || !b.email || !b.password) fail('Name, e-mail and password are required');
-    if (!EMAIL_RE.test(b.email)) fail('Enter a valid e-mail');
-    if (String(b.password).length < 8) fail('Password must be at least 8 characters');
-    const email = b.email.toLowerCase().trim();
+    const name = txt(b.name, 100, 'Name', true);
+    const email = txt(b.email, 120, 'E-mail', true).toLowerCase();
+    if (!EMAIL_RE.test(email)) fail('Enter a valid e-mail');
+    requireStrong(b.password, email);
+    if (limitHit('reg:' + email, 5, 3600)) fail('Too many attempts. Try again later.', 429);
     if (rows('Users').some((u) => u.email === email)) fail('An account with this e-mail already exists (it may be under another department)');
     const salt = Utilities.getUuid();
-    insert('Users', { name: b.name.trim(), email, password_hash: hashPw(b.password, salt), salt, role: 'faculty', status: 'pending',
-      reset_requested: 'FALSE', created_at: now(), phone: b.phone, designation: b.designation, organization: b.organization, dept });
+    insert('Users', { name, email, password_hash: hashPw(b.password, salt), salt, role: 'faculty', status: 'pending',
+      reset_requested: 'FALSE', created_at: now(), phone: txt(b.phone, 20, 'Mobile'), designation: txt(b.designation, 100, 'Designation'),
+      organization: txt(b.organization, 150, 'Organization'), dept, must_change: 'FALSE', token_version: 0 });
     return { ok: true, message: 'Registration submitted. You can sign in after the administrator approves your account.' };
   }
   if (method === 'POST' && path === '/auth/login') {
@@ -270,30 +337,42 @@ function route(method, path, b, query, token, dept) {
     if (!u || !checkPw(u, b.password || '')) { recordFail(email); Utilities.sleep(500); fail('Invalid e-mail or password', 401); }
     clearFails(email);
     if (!validDept) fail('Select your department on the first page');
-    if (u.dept && u.dept !== dept) fail('This account belongs to ' + u.dept + '. Go back and select ' + u.dept + ' on the first page.', 403);
+    if (u.role !== 'admin' && u.role !== 'faculty') fail('This account has no valid role. Contact the main administrator.', 403);
+    if (!isSuper(u)) {
+      if (!u.dept) fail('No department is set for this account. Contact the main administrator.', 403);
+      if (DEPTS.indexOf(u.dept) < 0) fail('Unknown department "' + u.dept + '" on this account. Contact the main administrator.', 403);
+      if (u.dept !== dept) fail('This account belongs to ' + u.dept + '. Go back and select ' + u.dept + ' on the first page.', 403);
+    }
+    if (u.role === 'admin') audit(u, 'login', dept);
     if (u.status === 'pending') fail('Your registration is awaiting administrator approval', 403);
     if (u.status === 'rejected') fail('Your registration was not approved. Contact the office.', 403);
     return { token: makeToken(u), user: pub(u) };
   }
   if (method === 'POST' && path === '/auth/forgot') {
-    const u = rows('Users').find((r) => r.email === String(b.email || '').toLowerCase().trim() && r.role === 'faculty' && r.dept === dept);
+    const fe = String(b.email || '').toLowerCase().trim().slice(0, 120);
+    if (limitHit('forgot:' + fe, 3, 3600)) return { ok: true, message: 'If this e-mail is registered, the administrator will reset your password and share it with you.' };
+    const u = rows('Users').find((r) => r.email === fe && r.role === 'faculty' && r.dept === dept);
     if (u) update('Users', u, { reset_requested: 'TRUE' });
     return { ok: true, message: 'If this e-mail is registered, the administrator will reset your password and share it with you.' };
   }
 
   // ---- any signed-in user ----
   const me = currentUser(token);
-  if (me.dept && me.dept !== dept) fail('This account belongs to ' + me.dept + '.', 403);
-  const D = me.dept || (validDept ? dept : '');
+  const sup = isSuper(me);
+  if (!sup && (!me.dept || me.dept !== dept)) fail('This account belongs to ' + (me.dept || 'no department') + '.', 403);
+  const D = sup ? (validDept ? dept : '') : me.dept;
+  if (me.must_change === 'TRUE' && path !== '/me' && path !== '/me/password') fail('Please change your temporary password first.', 428);
   if (!D) fail('Select a department first');
   const inD = (v) => v === D;
   if (path === '/me') return pub(me);
   if (method === 'POST' && path === '/me/password') {
-    if (!b.next || String(b.next).length < 8) fail('New password must be at least 8 characters');
     if (!checkPw(me, b.current || '')) fail('Current password is wrong');
-    const salt = Utilities.getUuid();
-    update('Users', me, { password_hash: hashPw(b.next, salt), salt, reset_requested: 'FALSE' });
-    return { ok: true };
+    requireStrong(b.next, me.email);
+    if (b.next === b.current) fail('New password must be different from the current one');
+    setPassword(me, b.next, false);
+    audit(me, 'password_changed', '');
+    const fresh = byId('Users', me.id);
+    return { ok: true, token: makeToken(fresh), user: pub(fresh) };
   }
   if ((x = m(/^\/bills\/(\d+)$/)) && method === 'GET') {
     const bill = byId('Bills', x[1]);
@@ -325,8 +404,11 @@ function route(method, path, b, query, token, dept) {
       if (b.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(String(b.pan).toUpperCase())) fail('PAN format looks wrong (e.g. ABCDE1234F)');
       if (b.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(b.ifsc).toUpperCase())) fail('IFSC format looks wrong (e.g. SBIN0001234)');
       const patch = { updated_at: now() };
-      PROFILE_FIELDS.forEach((f) => { let v = b[f] == null ? '' : String(b[f]).trim(); if (f === 'pan' || f === 'ifsc') v = v.toUpperCase(); patch[f] = v; });
-      if (b.name) patch.name = String(b.name).trim();
+      const MAX = { phone: 20, designation: 100, organization: 150, qualification: 150, specialization: 150, experience_years: 3, address: 300, pan: 10, bank_name: 100, account_no: 20, ifsc: 11 };
+      PROFILE_FIELDS.forEach((f) => { let v = txt(b[f], MAX[f], f.replace('_', ' ')); if (f === 'pan' || f === 'ifsc') v = v.toUpperCase(); patch[f] = v; });
+      if (patch.account_no && !/^[0-9]{6,20}$/.test(patch.account_no)) fail('Account number must be 6–20 digits');
+      if (patch.experience_years !== '') patch.experience_years = num(patch.experience_years, 0, 70, 'Experience');
+      if (b.name) patch.name = txt(b.name, 100, 'Name', true);
       update('Users', me, patch);
       return { ok: true };
     }
@@ -351,7 +433,9 @@ function route(method, path, b, query, token, dept) {
       return rows('Lectures').filter((l) => ids.includes(l.appointment_id)).map(lectureView).sort(desc('lecture_date')).map(clean);
     }
     if (path === '/my/lectures' && method === 'POST') {
-      if (!b.appointment_id || !b.lecture_date || !b.topic) fail('Subject, date and topic are required');
+      if (!b.appointment_id || !b.lecture_date) fail('Subject and date are required');
+      const topic = txt(b.topic, 300, 'Topic', true);
+      const hours = num(b.hours || 1, 0.5, 8, 'Hours', true);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(b.lecture_date)) fail('Invalid date');
       if (b.lecture_date > today()) fail('Lecture date cannot be in the future');
       const a0 = byId('Appointments', b.appointment_id);
@@ -359,9 +443,8 @@ function route(method, path, b, query, token, dept) {
       const a = apptView(a0);
       if (a.status !== 'accepted') fail('You can log lectures only for accepted appointments');
       if (a.max_lectures && a.lectures_logged >= a.max_lectures) fail('Lecture limit of ' + a.max_lectures + ' reached for this subject');
-      const topic = String(b.topic).trim();
       if (rows('Lectures').some((l) => l.appointment_id === a.id && l.lecture_date === b.lecture_date && l.topic === topic)) fail('This lecture is already logged');
-      insert('Lectures', { appointment_id: a.id, lecture_date: b.lecture_date, hours: parseFloat(b.hours) || 1, topic, status: 'submitted', created_at: now() });
+      insert('Lectures', { appointment_id: a.id, lecture_date: b.lecture_date, hours, topic, status: 'submitted', created_at: now() });
       return { ok: true };
     }
     if ((x = m(/^\/my\/lectures\/(\d+)$/)) && method === 'DELETE') {
@@ -386,24 +469,28 @@ function route(method, path, b, query, token, dept) {
 
     // super admin: manage department admins
     if (path === '/admin/admins') {
-      if (me.dept) fail('Only the super admin can manage admins', 403);
+      if (!sup) fail('Only the main administrator can manage admins', 403);
       if (method === 'GET') return rows('Users').filter((u) => u.role === 'admin').map((u) => pub(u));
       if (method === 'POST') {
-        if (!b.name || !b.email || DEPTS.indexOf(b.dept) < 0) fail('Name, e-mail and department are required');
-        if (!EMAIL_RE.test(b.email)) fail('Enter a valid e-mail');
-        const email = b.email.toLowerCase().trim();
+        const name = txt(b.name, 100, 'Name', true), email = txt(b.email, 120, 'E-mail', true).toLowerCase();
+        const ad = String(b.dept || '').toUpperCase();
+        if (DEPTS.indexOf(ad) < 0) fail('Choose a department');
+        if (!EMAIL_RE.test(email)) fail('Enter a valid e-mail');
         if (rows('Users').some((u) => u.email === email)) fail('An account with this e-mail already exists');
-        const temp = Utilities.getUuid().replace(/-/g, '').slice(0, 10) + 'A#7', salt = Utilities.getUuid();
-        insert('Users', { name: String(b.name).trim(), email, password_hash: hashPw(temp, salt), salt, role: 'admin', status: 'approved', reset_requested: 'FALSE', created_at: now(), dept: b.dept });
+        const temp = tempPassword(), salt = Utilities.getUuid();
+        insert('Users', { name, email, password_hash: hashPw(temp, salt), salt, role: 'admin', status: 'approved', reset_requested: 'FALSE',
+          created_at: now(), dept: ad, must_change: 'TRUE', token_version: 0 });
+        audit(me, 'admin_created', email + ' → ' + ad);
         return { ok: true, temporary_password: temp };
       }
     }
     if ((x = m(/^\/admin\/admins\/(\d+)\/reset-password$/))) {
-      if (me.dept) fail('Only the super admin can manage admins', 403);
+      if (!sup) fail('Only the main administrator can manage admins', 403);
       const u = byId('Users', x[1]);
-      if (!u || u.role !== 'admin' || !u.dept) fail('Not found', 404);
-      const temp = Utilities.getUuid().replace(/-/g, '').slice(0, 10) + 'A#7', salt = Utilities.getUuid();
-      update('Users', u, { password_hash: hashPw(temp, salt), salt });
+      if (!u || u.role !== 'admin' || isSuper(u)) fail('Not found', 404);
+      const temp = tempPassword();
+      setPassword(u, temp, true);
+      audit(me, 'admin_password_reset', u.email);
       return { ok: true, temporary_password: temp };
     }
 
@@ -420,28 +507,30 @@ function route(method, path, b, query, token, dept) {
       return faculty().filter((u) => !query.status || u.status === query.status).sort(desc('created_at'))
         .map((u) => Object.assign(clean(u), { pan: mask(u.pan), account_no: mask(u.account_no), reset_requested: u.reset_requested === 'TRUE' }));
     }
-    if ((x = m(/^\/admin\/faculty\/(\d+)\/reveal$/))) { const u = deptFac(x[1]); return { pan: u.pan, account_no: u.account_no }; }
+    if ((x = m(/^\/admin\/faculty\/(\d+)\/reveal$/))) { const u = deptFac(x[1]); audit(me, 'reveal_bank_pan', u.email); return { pan: u.pan, account_no: u.account_no }; }
     if ((x = m(/^\/admin\/faculty\/(\d+)\/reset-password$/))) {
       const u = deptFac(x[1]);
-      const temp = Utilities.getUuid().replace(/-/g, '').slice(0, 10) + 'A#7';
-      const salt = Utilities.getUuid();
-      update('Users', u, { password_hash: hashPw(temp, salt), salt, reset_requested: 'FALSE' });
+      const temp = tempPassword();
+      setPassword(u, temp, true);
+      audit(me, 'faculty_password_reset', u.email);
       return { ok: true, temporary_password: temp };
     }
     if ((x = m(/^\/admin\/faculty\/(\d+)$/)) && method === 'PATCH') {
       if (['pending', 'approved', 'rejected'].indexOf(b.status) < 0) fail('Invalid status');
       const u = deptFac(x[1]);
-      update('Users', u, { status: b.status });
+      update('Users', u, b.status === 'approved' ? { status: b.status } : { status: b.status, token_version: (u.token_version || 0) + 1 });
+      audit(me, 'faculty_' + b.status, u.email);
       return { ok: true };
     }
 
     if (path === '/admin/subjects' && method === 'GET') return deptSubjects().map(clean)
       .sort((p, q) => (p.program + p.semester + p.code).localeCompare(q.program + q.semester + q.code));
     if (path === '/admin/subjects' && method === 'POST') {
-      if (!b.code || !b.name || !b.program) fail('Code, name and programme are required');
-      const code = String(b.code).trim().toUpperCase(), program = String(b.program).trim();
+      const code = txt(b.code, 20, 'Code', true).toUpperCase(), program = txt(b.program, 80, 'Programme', true);
+      const sname = txt(b.name, 150, 'Subject name', true), sem = txt(b.semester, 10, 'Semester');
       if (deptSubjects().some((s) => s.code === code && s.program === program)) fail('This subject code already exists for the programme');
-      insert('Subjects', { code, name: String(b.name).trim(), program, semester: b.semester || '', created_at: now(), dept: D });
+      insert('Subjects', { code, name: sname, program, semester: sem, created_at: now(), dept: D });
+      audit(me, 'subject_added', code + ' ' + program);
       return { ok: true };
     }
     if ((x = m(/^\/admin\/subjects\/(\d+)$/)) && method === 'DELETE') {
@@ -453,15 +542,19 @@ function route(method, path, b, query, token, dept) {
 
     if (path === '/admin/appointments' && method === 'GET') return deptAppts().sort(desc('created_at')).map(clean);
     if (path === '/admin/appointments' && method === 'POST') {
-      if (!b.faculty_id || !b.subject_id || !b.session || !b.rate_per_lecture) fail('Faculty, subject, session and rate are required');
+      if (!b.faculty_id || !b.subject_id) fail('Faculty and subject are required');
+      const sessionTxt = txt(b.session, 40, 'Session', true);
+      const rate = num(b.rate_per_lecture, 1, 100000, 'Rate per lecture', true);
+      const maxL = num(b.max_lectures, 1, 500, 'Max lectures', false);
       const f = deptFac(b.faculty_id);
       if (f.status !== 'approved') fail('Faculty must be approved first');
       const sb = byId('Subjects', b.subject_id);
       if (!sb || !inD(sb.dept)) fail('Subject not found');
-      const id = nextId('Appointments'), session = String(b.session).trim();
-      insert('Appointments', { id, faculty_id: f.id, subject_id: Number(b.subject_id), session, rate_per_lecture: Number(b.rate_per_lecture),
-        max_lectures: b.max_lectures ? Number(b.max_lectures) : '', status: 'offered', created_at: now(),
+      const id = nextId('Appointments'), session = sessionTxt;
+      insert('Appointments', { id, faculty_id: f.id, subject_id: Number(b.subject_id), session, rate_per_lecture: rate,
+        max_lectures: maxL, status: 'offered', created_at: now(),
         letter_no: D + '/VF/' + session.replace(/\s+/g, '') + '/' + ('000' + id).slice(-4) });
+      audit(me, 'appointment_issued', f.email + ' ' + sb.code + ' @' + rate);
       return { ok: true, id };
     }
     if ((x = m(/^\/admin\/appointments\/(\d+)$/)) && method === 'PATCH') {
@@ -477,7 +570,7 @@ function route(method, path, b, query, token, dept) {
       if (['submitted', 'verified', 'rejected'].indexOf(b.status) < 0) fail('Invalid status');
       const l = byId('Lectures', x[1]); if (!l || !inD(lectureView(l).dept)) fail('Not found', 404);
       if (rows('BillItems').some((i) => i.lecture_id === l.id)) fail('This lecture is already on a bill');
-      update('Lectures', l, { status: b.status, remarks: b.remarks || '' });
+      update('Lectures', l, { status: b.status, remarks: txt(b.remarks, 300, 'Remarks') });
       return { ok: true };
     }
 
@@ -496,12 +589,14 @@ function route(method, path, b, query, token, dept) {
       const values = lecs.map((l) => [bill.id, l.id, l.rate_per_lecture]);
       sh.getRange(sh.getLastRow() + 1, 1, values.length, 3).setNumberFormat('@').setValues(values.map((r) => r.map(String)));
       delete CACHE.BillItems;
+      audit(me, 'bill_generated', '#' + bill.id + ' ₹' + total);
       return { ok: true, id: bill.id, total_lectures: lecs.length, total_amount: total };
     }
     if ((x = m(/^\/admin\/bills\/(\d+)$/)) && method === 'PATCH') {
       if (['generated', 'approved', 'paid'].indexOf(b.status) < 0) fail('Invalid status');
       const bl = byId('Bills', x[1]); if (!bl || !inD((byId('Users', bl.faculty_id) || {}).dept)) fail('Not found', 404);
       update('Bills', bl, { status: b.status });
+      audit(me, 'bill_' + b.status, '#' + bl.id);
       return { ok: true };
     }
     if ((x = m(/^\/admin\/bills\/(\d+)$/)) && method === 'DELETE') {

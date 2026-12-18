@@ -37,8 +37,27 @@ const badge = (s) => `<span class="badge ${esc(s)}">${esc(s)}</span>`;
 const formData = (form) => Object.fromEntries(new FormData(form).entries());
 const LOGO = `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg>`;
 
-let session = JSON.parse(localStorage.getItem('vfms') || 'null');
-const setSession = (s) => { session = s; s ? localStorage.setItem('vfms', JSON.stringify(s)) : localStorage.removeItem('vfms'); renderUserbox(); };
+// Session lives only in this browser tab (cleared when the browser closes); never stores the password.
+localStorage.removeItem('vfms'); // remove sessions saved by older versions
+let session = null;
+try { session = JSON.parse(sessionStorage.getItem('vfms') || 'null'); } catch (e) { session = null; }
+const setSession = (s) => { session = s; s ? sessionStorage.setItem('vfms', JSON.stringify(s)) : sessionStorage.removeItem('vfms'); renderUserbox(); };
+// Auto sign-out after 30 minutes without activity
+const IDLE_MS = 30 * 60 * 1000;
+let lastActive = Date.now();
+['click', 'keydown', 'mousemove', 'touchstart', 'scroll'].forEach((ev) => document.addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true }));
+setInterval(() => {
+  if (session && Date.now() - lastActive > IDLE_MS) { setSession(null); location.hash = '#/login'; toast('Signed out after 30 minutes of inactivity'); }
+}, 60 * 1000);
+const PW_HINT = 'At least 10 characters, with upper-case, lower-case, a number and a symbol.';
+function pwProblem(pw, email) {
+  if (pw.length < 10) return 'Password must be at least 10 characters';
+  if (!/[a-z]/.test(pw) || !/[A-Z]/.test(pw) || !/[0-9]/.test(pw) || !/[^A-Za-z0-9]/.test(pw)) return 'Password must include upper-case, lower-case, a number and a symbol';
+  const local = String(email || '').toLowerCase().split('@')[0];
+  if (local.length >= 4 && pw.toLowerCase().includes(local)) return 'Password must not contain your e-mail name';
+  return '';
+}
+const home = () => (session.user.must_change ? (session.user.role === 'admin' ? '#/a/password' : '#/f/password') : session.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard');
 
 function toast(msg, err = false) {
   const t = $('#toast');
@@ -60,6 +79,7 @@ async function api(path, opts = {}) {
     data = await res.json();
   } catch (e) { throw new Error('Could not reach the server. Check your connection and try again.'); }
   if (data.status === 401 && session) { setSession(null); location.hash = '#/login'; }
+  if (data.status === 428 && session) { session.user.must_change = true; setSession(session); location.hash = home(); }
   if (data.error) throw new Error(data.error);
   return data;
 }
@@ -95,7 +115,7 @@ function selectDept() {
       setSession(null);
     }
     setDept(code);
-    location.hash = session ? (session.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard') : '#/login';
+    location.hash = session ? home() : '#/login';
   }));
 }
 
@@ -119,7 +139,7 @@ function login() {
         <div class="field"><label>Password</label><input name="password" type="password" placeholder="••••••••" required></div>
         <button class="btn block">Sign In</button>
       </form>
-      <div class="center"><button class="small-link" onclick="location.hash='#/forgot'">Forget Password ?</button></div>
+      <div class="center"><a class="small-link" href="#/forgot">Forget Password ?</a></div>
       <p style="font-size:12px;font-weight:700;color:var(--blue);margin:0 0 8px">Don't Have an Account ?</p>
       <a class="btn block" href="#/register">Register Now</a>
     </div></div>`;
@@ -128,7 +148,8 @@ function login() {
     const r = await run(() => api('/auth/login', { method: 'POST', body: formData(e.target) }));
     setSession(r);
     if (r.user.dept) setDept(r.user.dept);
-    location.hash = r.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard';
+    if (r.user.must_change) toast('Please set a new password before continuing');
+    location.hash = home();
   };
 }
 
@@ -140,17 +161,20 @@ function register() {
           <div class="field"><label>Full name *</label><input name="name" required></div>
           <div class="field"><label>Mobile</label><input name="phone" pattern="[0-9+ -]{10,15}"></div>
           <div class="field"><label>E-mail *</label><input name="email" type="email" required></div>
-          <div class="field"><label>Password * (min 8)</label><input name="password" type="password" minlength="8" required></div>
+          <div class="field"><label>Password *</label><input name="password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required><small class="muted">${PW_HINT}</small></div>
           <div class="field"><label>Designation</label><input name="designation" placeholder="e.g. Assistant Professor / Industry Expert"></div>
           <div class="field"><label>Organization</label><input name="organization"></div>
         </div>
         <button class="btn block">Register</button>
       </form>
-      <div class="center"><button class="small-link" onclick="location.hash='#/login'">Already registered? Sign in</button></div>
+      <div class="center"><a class="small-link" href="#/login">Already registered? Sign in</a></div>
     </div></div>`;
   $('#f').onsubmit = async (e) => {
     e.preventDefault();
-    const r = await run(() => api('/auth/register', { method: 'POST', body: formData(e.target) }));
+    const fd = formData(e.target);
+    const why = pwProblem(fd.password, fd.email);
+    if (why) return toast(why, true);
+    const r = await run(() => api('/auth/register', { method: 'POST', body: fd }));
     app.innerHTML = `<div class="auth-wrap"><div class="auth-card center"><h2>Registration submitted</h2><p class="sub">${esc(r.message)}</p><a class="btn" href="#/login">Go to Sign In</a></div></div>`;
   };
 }
@@ -159,7 +183,7 @@ function forgot() {
   app.innerHTML = `<div class="auth-wrap"><div class="auth-card"><h2>Forgot Password</h2><p class="sub">Department: <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)} &nbsp;<a href="#/">Change</a></p>
     <p class="sub">Enter your registered e-mail. The administrator will reset your password and share a temporary one with you.</p>
     <form id="f"><div class="field"><label>E-mail</label><input name="email" type="email" required></div><button class="btn block">Send Request</button></form>
-    <div class="center"><button class="small-link" onclick="location.hash='#/login'">Back to Sign In</button></div></div></div>`;
+    <div class="center"><a class="small-link" href="#/login">Back to Sign In</a></div></div></div>`;
   $('#f').onsubmit = async (e) => {
     e.preventDefault();
     const r = await run(() => api('/auth/forgot', { method: 'POST', body: formData(e.target) }));
@@ -174,7 +198,7 @@ const MENUS = {
 };
 function shell(active, inner) {
   const role = session.user.role, p = role === 'admin' ? 'a' : 'f';
-  const menu = MENUS[role].concat(session.user.super ? [['admins', 'Department Admins']] : []);
+  const menu = session.user.must_change ? [['password', 'Change Password']] : MENUS[role].concat(session.user.super ? [['admins', 'Department Admins']] : []);
   const label = (session.user.super ? 'Super Admin' : role === 'admin' ? 'Administrator' : 'Visiting Faculty') + ' · ' + DEPT;
   app.innerHTML = `<div class="shell"><aside class="side"><div class="role">${esc(label)}</div>
     ${menu.map(([k, l]) => `<a href="#/${p}/${k}" class="${k === active ? 'active' : ''}">${l}</a>`).join('')}
@@ -262,11 +286,23 @@ F.bills = async () => {
 
 F.password = () => {
   const c = shell('password');
-  c.innerHTML = `<div class="page-head"><h2>Change Password</h2></div><div class="panel" style="max-width:460px"><form id="f">
-    <div class="field"><label>Current password</label><input name="current" type="password" required></div>
-    <div class="field"><label>New password (min 8)</label><input name="next" type="password" minlength="8" required></div>
+  const forced = session.user.must_change;
+  c.innerHTML = `<div class="page-head"><div><h2>Change Password</h2>${forced ? '<p class="muted">You signed in with a temporary password. Set your own password to continue.</p>' : ''}</div></div>
+    <div class="panel" style="max-width:480px"><form id="f">
+    <div class="field"><label>Current ${forced ? '(temporary) ' : ''}password</label><input name="current" type="password" autocomplete="current-password" required></div>
+    <div class="field"><label>New password</label><input name="next" type="password" minlength="10" maxlength="128" autocomplete="new-password" required><small class="muted">${PW_HINT}</small></div>
+    <div class="field"><label>Confirm new password</label><input name="confirm" type="password" autocomplete="new-password" required></div>
     <button class="btn">Update Password</button></form></div>`;
-  $('#f').onsubmit = async (e) => { e.preventDefault(); await run(() => api('/me/password', { method: 'POST', body: formData(e.target) }), 'Password updated'); e.target.reset(); };
+  $('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = formData(e.target);
+    if (fd.next !== fd.confirm) return toast('New passwords do not match', true);
+    const why = pwProblem(fd.next, session.user.email);
+    if (why) return toast(why, true);
+    const r = await run(() => api('/me/password', { method: 'POST', body: { current: fd.current, next: fd.next } }), 'Password updated');
+    setSession({ token: r.token, user: r.user }); // other sessions are signed out
+    location.hash = home();
+  };
 };
 
 // ===== admin pages =====
@@ -430,7 +466,9 @@ function inWords(n) {
 }
 const docShell = (back, inner) => {
   const c = shell(back);
-  c.innerHTML = `<div class="page-head no-print"><a class="btn ghost sm" href="javascript:history.back()">← Back</a><button class="btn sm" onclick="window.print()">Print</button></div><div class="doc">${inner}</div>`;
+  c.innerHTML = `<div class="page-head no-print"><button class="btn ghost sm" id="docBack">← Back</button><button class="btn sm" id="docPrint">Print</button></div><div class="doc">${inner}</div>`;
+  $('#docBack').onclick = () => history.back();
+  $('#docPrint').onclick = () => window.print();
 };
 
 async function billView(id) {
@@ -472,15 +510,16 @@ async function route() {
     if (!p0) return selectDept();
     if (!DEPT) { location.hash = '#/'; return; }
     if (p0 === 'home') { location.hash = '#/login'; return; }
-    if (p0 === 'login') return session ? (location.hash = session.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard') : login();
+    if (p0 === 'login') return session ? (location.hash = home()) : login();
     if (p0 === 'register') return register();
     if (p0 === 'forgot') return forgot();
     if (!session) { location.hash = '#/login'; return; }
+    if (session.user.must_change && p1 !== 'password') { location.hash = home(); return; }
     if (p0 === 'bill') return await billView(p1);
     if (p0 === 'letter') return await letterView(p1);
     if (p0 === 'a' && session.user.role === 'admin' && A[p1]) return await A[p1]();
     if (p0 === 'f' && session.user.role === 'faculty' && F[p1]) return await F[p1]();
-    location.hash = session.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard';
+    location.hash = home();
   } catch (e) {
     const c = $('#c'); if (c) c.innerHTML = `<div class="empty">${esc(e.message)}</div>`; else toast(e.message, true);
   }
