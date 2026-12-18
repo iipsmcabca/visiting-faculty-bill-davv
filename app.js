@@ -1,13 +1,29 @@
-// ===== Config: change these for your institute =====
-const CONFIG = {
-  appTitle: 'Unified Visiting Faculty Management, IIPS, DAVV',
-  institute: 'International Institute of Professional Studies, DAVV',
-  instituteShort: 'IIPS, DAVV',
-  address: 'Takshashila Campus, Khandwa Road, Indore (M.P.)',
-  tagline: 'A streamlined digital ecosystem for administrative management, appointment coordination, and academic collaboration with visiting faculty members.',
-  phone: '91-731-2461888',
-  email: 'admin@iips.edu.in',
+// ===== Config: departments (add more here; also add the code to DEPTS in Code.gs) =====
+const DEPTS = {
+  IIPS: { name: 'International Institute of Professional Studies', address: 'Takshashila Campus, Khandwa Road, Indore (M.P.)', phone: '91-731-2461888', email: 'admin@iips.edu.in' },
+  IMS: { name: 'Institute of Management Studies', address: 'Takshashila Campus, Khandwa Road, Indore (M.P.)', phone: '', email: '' },
+  SATHM: { name: 'School of Aviation, Tourism and Hospitality Management', address: 'Devi Ahilya Vishwavidyalaya, Indore (M.P.)', phone: '', email: '' },
+  SOE: { name: 'School of Economics', address: 'Takshashila Campus, Khandwa Road, Indore (M.P.)', phone: '', email: '' },
 };
+const TAGLINE = 'A streamlined digital ecosystem for administrative management, appointment coordination, and academic collaboration with visiting faculty members.';
+let DEPT = localStorage.getItem('vfms_dept');
+if (!DEPTS[DEPT]) DEPT = null;
+const CONFIG = {};
+function applyDept() {
+  const d = DEPTS[DEPT] || {};
+  CONFIG.appTitle = DEPT ? `Unified Visiting Faculty Management, ${DEPT}, DAVV` : 'Unified Visiting Faculty Management, DAVV';
+  CONFIG.institute = DEPT ? `${d.name}, DAVV` : 'Devi Ahilya Vishwavidyalaya, Indore';
+  CONFIG.instituteShort = DEPT ? `${DEPT}, DAVV` : 'DAVV';
+  CONFIG.address = d.address || 'Indore (M.P.)';
+  CONFIG.phone = d.phone || ''; CONFIG.email = d.email || '';
+  const brand = document.getElementById('brand');
+  if (brand) brand.textContent = CONFIG.appTitle;
+  const cm = document.getElementById('contactMenu');
+  if (cm) cm.innerHTML = (CONFIG.phone ? `<a href="tel:${CONFIG.phone.replace(/\D/g, '')}">📞 ${esc(CONFIG.phone)}</a>` : '')
+    + (CONFIG.email ? `<a href="mailto:${esc(CONFIG.email)}">✉️ ${esc(CONFIG.email)}</a>` : '')
+    || '<a>Please contact your department office</a>';
+}
+function setDept(code) { DEPT = code; code ? localStorage.setItem('vfms_dept', code) : localStorage.removeItem('vfms_dept'); applyDept(); renderUserbox(); }
 
 // ===== helpers =====
 const $ = (s, r = document) => r.querySelector(s);
@@ -39,7 +55,7 @@ async function api(path, opts = {}) {
     const res = await fetch(API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // simple request: no CORS preflight for Apps Script
-      body: JSON.stringify({ method: opts.method || 'GET', path: p, query, body: opts.body || {}, token: session ? session.token : null }),
+      body: JSON.stringify({ method: opts.method || 'GET', path: p, query, body: opts.body || {}, token: session ? session.token : null, dept: DEPT }),
     });
     data = await res.json();
   } catch (e) { throw new Error('Could not reach the server. Check your connection and try again.'); }
@@ -50,24 +66,46 @@ async function api(path, opts = {}) {
 const run = async (fn, okMsg) => { try { const r = await fn(); if (okMsg) toast(okMsg); return r; } catch (e) { toast(e.message, true); throw e; } };
 
 // ===== header =====
-$('#brand').textContent = CONFIG.appTitle;
-$('#contactMenu').innerHTML = `<a href="tel:${CONFIG.phone.replace(/\D/g, '')}">📞 ${esc(CONFIG.phone)}</a><a href="mailto:${esc(CONFIG.email)}">✉️ ${esc(CONFIG.email)}</a>`;
+if (session && session.user.dept) DEPT = session.user.dept; // department users are fixed to their department
+applyDept();
 $('#contactBtn').onclick = (e) => { e.stopPropagation(); $('#contactMenu').classList.toggle('open'); };
 document.addEventListener('click', () => $('#contactMenu').classList.remove('open'));
 function renderUserbox() {
-  $('#userbox').innerHTML = session
-    ? `<span class="muted">${esc(session.user.name)}</span> &nbsp;<button class="link-btn" id="logout">Sign out</button>` : '';
+  const chip = DEPT ? `<a class="dept-chip" href="#/" title="Change department">${esc(DEPT)} ⇄</a>` : '';
+  $('#userbox').innerHTML = chip + (session
+    ? ` <span class="muted">${esc(session.user.name)}</span> &nbsp;<button class="link-btn" id="logout">Sign out</button>` : '');
   if (session) $('#logout').onclick = () => { setSession(null); location.hash = '#/login'; };
 }
 renderUserbox();
 
 // ===== public pages =====
+function selectDept() {
+  app.innerHTML = `<section class="hero"><div class="hero-card">
+    <div class="logo">${LOGO}</div>
+    <h1 style="font-size:40px">Unified Visiting Faculty Management</h1>
+    <p>Devi Ahilya Vishwavidyalaya, Indore<br><b>Select your department to continue</b></p>
+    <div class="dept-grid">${Object.entries(DEPTS).map(([code, d], i) => `<button class="dept-card ${code === DEPT ? 'on' : ''}" data-dept="${code}">
+      <span class="dept-no">${i + 1}</span><span class="dept-code">${code}</span><span class="dept-name">${esc(d.name)}</span></button>`).join('')}</div>
+    <div class="footer"><div>Devi Ahilya Vishwavidyalaya, Indore</div><div>© ${new Date().getFullYear()} All rights reserved.</div></div>
+  </div></section>`;
+  $$('[data-dept]').forEach((b) => (b.onclick = () => {
+    const code = b.dataset.dept;
+    if (session && !session.user.super && session.user.dept !== code) {
+      if (!confirm(`You are signed in to ${session.user.dept}. Sign out and switch to ${code}?`)) return;
+      setSession(null);
+    }
+    setDept(code);
+    location.hash = session ? (session.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard') : '#/home';
+  }));
+}
+
 function landing() {
   app.innerHTML = `<section class="hero"><div class="hero-card">
     <div class="logo">${LOGO}</div>
     <h1>Welcome to ${esc(CONFIG.institute)}</h1>
     <p>${esc(CONFIG.tagline)}</p>
     <a class="btn" href="#/login">Click to Proceed →</a>
+    <div style="margin-top:14px"><a href="#/" style="color:#fff;text-decoration:underline;font-size:14px">Change department</a></div>
     <div class="footer"><div>${esc(CONFIG.institute.split(',')[0])}</div><div>© ${new Date().getFullYear()} All rights reserved.</div></div>
   </div></section>`;
 }
@@ -75,7 +113,7 @@ function landing() {
 function login() {
   app.innerHTML = `<div class="auth-wrap">
     <div class="logo sm">${LOGO.replace('32', '24').replace('32', '24')}</div><h1>Welcome Back</h1>
-    <div class="auth-card"><h2>Sign In to Your Account</h2><p class="sub">Please fill in the details</p>
+    <div class="auth-card"><h2>Sign In to Your Account</h2><p class="sub">Department: <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)} &nbsp;<a href="#/">Change</a></p>
       <form id="f">
         <div class="field"><label>E-mail</label><input name="email" type="email" placeholder="user@gmail.com" required></div>
         <div class="field"><label>Password</label><input name="password" type="password" placeholder="••••••••" required></div>
@@ -89,13 +127,14 @@ function login() {
     e.preventDefault();
     const r = await run(() => api('/auth/login', { method: 'POST', body: formData(e.target) }));
     setSession(r);
+    if (r.user.dept) setDept(r.user.dept);
     location.hash = r.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard';
   };
 }
 
 function register() {
   app.innerHTML = `<div class="auth-wrap"><h1>Visiting Faculty Registration</h1>
-    <div class="auth-card wide"><h2>Create Your Account</h2><p class="sub">Your account becomes active after the administrator approves it.</p>
+    <div class="auth-card wide"><h2>Create Your Account</h2><p class="sub">Department: <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)} &nbsp;<a href="#/">Change</a></p><p class="sub">Your account becomes active after the ${esc(DEPT)} administrator approves it.</p>
       <form id="f">
         <div class="grid2">
           <div class="field"><label>Full name *</label><input name="name" required></div>
@@ -117,7 +156,7 @@ function register() {
 }
 
 function forgot() {
-  app.innerHTML = `<div class="auth-wrap"><div class="auth-card"><h2>Forgot Password</h2>
+  app.innerHTML = `<div class="auth-wrap"><div class="auth-card"><h2>Forgot Password</h2><p class="sub">Department: <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)} &nbsp;<a href="#/">Change</a></p>
     <p class="sub">Enter your registered e-mail. The administrator will reset your password and share a temporary one with you.</p>
     <form id="f"><div class="field"><label>E-mail</label><input name="email" type="email" required></div><button class="btn block">Send Request</button></form>
     <div class="center"><button class="small-link" onclick="location.hash='#/login'">Back to Sign In</button></div></div></div>`;
@@ -135,8 +174,10 @@ const MENUS = {
 };
 function shell(active, inner) {
   const role = session.user.role, p = role === 'admin' ? 'a' : 'f';
-  app.innerHTML = `<div class="shell"><aside class="side"><div class="role">${role === 'admin' ? 'Administrator' : 'Visiting Faculty'}</div>
-    ${MENUS[role].map(([k, l]) => `<a href="#/${p}/${k}" class="${k === active ? 'active' : ''}">${l}</a>`).join('')}
+  const menu = MENUS[role].concat(session.user.super ? [['admins', 'Department Admins']] : []);
+  const label = (session.user.super ? 'Super Admin' : role === 'admin' ? 'Administrator' : 'Visiting Faculty') + ' · ' + DEPT;
+  app.innerHTML = `<div class="shell"><aside class="side"><div class="role">${esc(label)}</div>
+    ${menu.map(([k, l]) => `<a href="#/${p}/${k}" class="${k === active ? 'active' : ''}">${l}</a>`).join('')}
     </aside><main class="content" id="c">${inner || '<div class="empty">Loading…</div>'}</main></div>`;
   return $('#c');
 }
@@ -350,6 +391,32 @@ A.bills = async () => {
 
 A.password = F.password;
 
+A.admins = async () => {
+  const c = shell('admins');
+  if (!session.user.super) { c.innerHTML = '<div class="empty">Only the super admin can manage department admins.</div>'; return; }
+  const rows = await api('/admin/admins');
+  c.innerHTML = `<div class="page-head"><div><h2>Department Admins</h2><p class="muted">Each department admin sees only their own department. You (super admin) can switch department from the header.</p></div></div>
+    <div class="panel"><h3>Add department admin</h3><form id="f"><div class="grid3">
+      <div class="field"><label>Name *</label><input name="name" required></div>
+      <div class="field"><label>E-mail *</label><input name="email" type="email" required></div>
+      <div class="field"><label>Department *</label><select name="dept">${Object.entries(DEPTS).map(([k, d]) => `<option value="${k}">${k} – ${esc(d.name)}</option>`).join('')}</select></div>
+    </div><button class="btn">Create Admin</button></form></div>
+    <div class="panel">${table(['Name', 'E-mail', 'Department', ''], rows.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td>
+      <td>${u.super ? '<span class="badge completed">All (super admin)</span>' : esc(u.dept)}</td>
+      <td>${u.super ? '' : `<button class="btn sm ghost" data-reset="${u.id}">Reset password</button>`}</td></tr>`))}</div>`;
+  $('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await run(() => api('/admin/admins', { method: 'POST', body: formData(e.target) }));
+    prompt('Admin created. Temporary password – share it privately; they should change it after signing in:', r.temporary_password);
+    A.admins();
+  };
+  $$('[data-reset]').forEach((b) => (b.onclick = async () => {
+    if (!confirm('Reset this admin\'s password?')) return;
+    const r = await run(() => api(`/admin/admins/${b.dataset.reset}/reset-password`, { method: 'POST' }));
+    prompt('Temporary password – share it privately:', r.temporary_password);
+  }));
+};
+
 // ===== printable documents =====
 function inWords(n) {
   const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
@@ -402,7 +469,9 @@ async function route() {
   const [p0, p1] = parts;
   window.scrollTo(0, 0);
   try {
-    if (!p0) return landing();
+    if (!p0) return selectDept();
+    if (!DEPT) { location.hash = '#/'; return; }
+    if (p0 === 'home') return landing();
     if (p0 === 'login') return session ? (location.hash = session.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard') : login();
     if (p0 === 'register') return register();
     if (p0 === 'forgot') return forgot();

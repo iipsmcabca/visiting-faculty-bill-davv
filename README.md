@@ -28,6 +28,14 @@ Sign in as the admin and use **Change Password** in the menu. Then set `ADMIN_PA
 ## Updating the backend
 After you edit `Code.gs`, click **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. This keeps the URL the same.
 
+## Departments
+The first page asks the user to pick a department: **IIPS, IMS, SATHM or SOE**.
+- Faculty register under one department and can sign in only there.
+- The admin created by `setup()` is the **super admin**. The super admin can switch department using the chip in the header, and creates **department admins** from *Department Admins*.
+- A department admin sees only their own department's faculty, subjects, appointments, lectures and bills.
+- Letter numbers start with the department code, for example `IMS/VF/Jan-June2027/0001`.
+- To add a department, add it to `DEPTS` in **both** `app.js` and `Code.gs`. Contact phone and e-mail for each department are set in `DEPTS` in `app.js`.
+
 ## Workflow
 Faculty registers → admin approves → admin adds subjects → admin issues an appointment (letter is generated automatically) → faculty accepts → faculty logs lectures → admin verifies → admin generates the bill for a period (a lecture can never be billed twice) → approve → mark paid. Bills and letters can be printed.
 

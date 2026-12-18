@@ -119,3 +119,14 @@ td.num, th.num { text-align: right; }
 .badge.billed{background:#e0e7ff;color:#3730a3}
 .toast:empty{display:none}
 @media print{.toast{display:none}}
+
+/* department selection */
+.dept-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin: 8px auto 10px; max-width: 640px; }
+.dept-card { display: grid; grid-template-columns: 36px 1fr; grid-template-rows: auto auto; column-gap: 12px; text-align: left; align-items: center;
+  background: #fff; color: var(--ink); border: 2px solid transparent; border-radius: 14px; padding: 16px 18px; box-shadow: 0 6px 16px rgba(0,0,0,.12); transition: transform .15s, border-color .15s; }
+.dept-card:hover, .dept-card.on { border-color: var(--blue); transform: translateY(-2px); }
+.dept-no { grid-row: span 2; width: 36px; height: 36px; border-radius: 10px; background: var(--blue); color: #fff; display: grid; place-items: center; font-weight: 700; }
+.dept-code { font-weight: 800; font-size: 18px; color: var(--blue); }
+.dept-name { font-size: 13px; color: var(--muted); line-height: 1.3; }
+.dept-chip { background: #eef3ff; color: var(--blue); font-weight: 700; font-size: 12px; padding: 4px 10px; border-radius: 999px; }
+@media (max-width: 800px) { .dept-grid { grid-template-columns: 1fr; } }
