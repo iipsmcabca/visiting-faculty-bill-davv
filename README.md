@@ -8,7 +8,7 @@
 ### 1. Google Sheet + Apps Script
 1. Create a new Google Sheet (for example "VFMS Database") in the institute's Google account.
 2. Open **Extensions → Apps Script**. Delete the sample code and paste all of `apps-script/Code.gs`.
-3. Near the top of the file, set `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Change `LETTER_PREFIX` too if you want a different letter number prefix.
+3. Near the top of the file, set `ADMIN_EMAIL` and a strong `ADMIN_PASSWORD` (at least 10 characters). Change `LETTER_PREFIX` too if you want a different letter number prefix.
 4. Choose the **`setup`** function in the toolbar and click **Run**, then allow the permissions it asks for.
    This creates the tabs Users, Subjects, Appointments, Lectures, Bills and BillItems, and the admin account.
 5. Click **Deploy → New deployment**, choose the type **Web app**, and set:
@@ -23,7 +23,7 @@
 3. Open `https://iipsmcabca.github.io/visiting-faculty-bill-davv/`.
 
 ### 3. First login
-Sign in as the admin and use **Change Password** in the menu. After that, clear `ADMIN_PASSWORD` in the script.
+Sign in as the admin and use **Change Password** in the menu. Then set `ADMIN_PASSWORD` back to `''` in the Apps Script editor and save. It is only used once, by `setup()`. Never commit a real password to this public repo.
 
 ## Updating the backend
 After you edit `Code.gs`, click **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. This keeps the URL the same.
@@ -32,7 +32,9 @@ After you edit `Code.gs`, click **Deploy → Manage deployments → ✏️ Edit 
 Faculty registers → admin approves → admin adds subjects → admin issues an appointment (letter is generated automatically) → faculty accepts → faculty logs lectures → admin verifies → admin generates the bill for a period (a lecture can never be billed twice) → approve → mark paid. Bills and letters can be printed.
 
 ## Security notes
-- Passwords are stored as salted SHA-256 hashes. Sessions are HMAC-signed tokens that last 12 hours, signed with a secret kept in Script Properties.
+- Passwords are never stored. Only a PBKDF2-HMAC-SHA256 hash (1000 iterations, random salt for each user) is kept. Hashes from older versions are upgraded automatically at the next sign-in.
+- After 5 wrong passwords, that e-mail is locked out for 15 minutes.
+- Sessions are HMAC-signed tokens that last 12 hours, signed with a random secret kept in Script Properties. The browser stores only the token, never the password.
 - The admin sees PAN and account numbers masked and clicks to reveal them.
 - Typed values that start with `= + - @` are stored as plain text, never as formulas.
 - Anyone with edit access to the Google Sheet can see all the data, so keep it shared with the office only.

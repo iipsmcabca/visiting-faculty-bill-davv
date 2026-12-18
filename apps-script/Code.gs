@@ -13,7 +13,7 @@
  */
 
 const ADMIN_EMAIL = 'admin@iips.edu.in';
-const ADMIN_PASSWORD = 'ChangeMe@123';
+const ADMIN_PASSWORD = ''; // set only while running setup(), then clear it again (never commit a real password)
 const LETTER_PREFIX = 'IIPS/VF';
 const TOKEN_HOURS = 12;
 
@@ -47,6 +47,7 @@ function setup() {
   if (!props.getProperty('SECRET')) props.setProperty('SECRET', Utilities.getUuid() + Utilities.getUuid());
   const users = rows('Users');
   if (!users.some((u) => u.role === 'admin')) {
+    if (!ADMIN_PASSWORD || ADMIN_PASSWORD.length < 10) throw new Error('Set ADMIN_PASSWORD (min 10 characters) before running setup()');
     const salt = Utilities.getUuid();
     insert('Users', { name: 'Administrator', email: ADMIN_EMAIL.toLowerCase(), password_hash: hashPw(ADMIN_PASSWORD, salt), salt,
       role: 'admin', status: 'approved', reset_requested: 'FALSE', created_at: now() });
@@ -128,9 +129,50 @@ function now() { return new Date().toISOString(); }
 function today() { return Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd'); }
 
 // ================= auth =================
-function hashPw(pw, salt) {
+// Password hashing: PBKDF2-HMAC-SHA256, 1000 iterations, per-user random salt.
+// Stored as "pbkdf2$<iterations>$<base64>". Old plain SHA-256 hashes are accepted once and upgraded at next login.
+const PBKDF2_ITER = 1000;
+function bytes(str) { return Utilities.newBlob(str).getBytes(); }
+function pbkdf2(pw, salt, iter) {
+  const key = bytes(pw);
+  let u = Utilities.computeHmacSha256Signature(bytes(salt).concat([0, 0, 0, 1]), key);
+  const t = u.slice();
+  for (let i = 1; i < iter; i++) {
+    u = Utilities.computeHmacSha256Signature(u, key);
+    for (let j = 0; j < t.length; j++) t[j] ^= u[j];
+  }
+  return Utilities.base64Encode(t);
+}
+function hashPw(pw, salt) { return 'pbkdf2$' + PBKDF2_ITER + '$' + pbkdf2(String(pw), salt, PBKDF2_ITER); }
+function legacyHash(pw, salt) {
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + pw, Utilities.Charset.UTF_8));
 }
+function checkPw(user, pw) {
+  const stored = String(user.password_hash || '');
+  if (stored.indexOf('pbkdf2$') === 0) {
+    const parts = stored.split('$');
+    return safeEqual(pbkdf2(String(pw), user.salt, Number(parts[1])), parts[2]);
+  }
+  if (stored && safeEqual(legacyHash(pw, user.salt), stored)) { // upgrade old hash
+    const salt = Utilities.getUuid();
+    update('Users', user, { password_hash: hashPw(pw, salt), salt });
+    return true;
+  }
+  return false;
+}
+function safeEqual(a, b) {
+  a = String(a); b = String(b);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  return diff === 0;
+}
+// Lock an e-mail for 15 minutes after 5 wrong passwords
+function tooManyAttempts(email) { return Number(CacheService.getScriptCache().get('fail:' + email) || 0) >= 5; }
+function recordFail(email) {
+  const c = CacheService.getScriptCache(), k = 'fail:' + email;
+  c.put(k, String(Number(c.get(k) || 0) + 1), 900);
+}
+function clearFails(email) { CacheService.getScriptCache().remove('fail:' + email); }
 function sign(data) {
   const secret = PropertiesService.getScriptProperties().getProperty('SECRET');
   return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(data, secret));
@@ -189,8 +231,11 @@ function route(method, path, b, query, token) {
     return { ok: true, message: 'Registration submitted. You can sign in after the administrator approves your account.' };
   }
   if (method === 'POST' && path === '/auth/login') {
-    const u = rows('Users').find((r) => r.email === String(b.email || '').toLowerCase().trim());
-    if (!u || hashPw(b.password || '', u.salt) !== u.password_hash) { Utilities.sleep(500); fail('Invalid e-mail or password', 401); }
+    const email = String(b.email || '').toLowerCase().trim();
+    if (tooManyAttempts(email)) fail('Too many wrong attempts. Try again after 15 minutes.', 429);
+    const u = rows('Users').find((r) => r.email === email);
+    if (!u || !checkPw(u, b.password || '')) { recordFail(email); Utilities.sleep(500); fail('Invalid e-mail or password', 401); }
+    clearFails(email);
     if (u.status === 'pending') fail('Your registration is awaiting administrator approval', 403);
     if (u.status === 'rejected') fail('Your registration was not approved. Contact the office.', 403);
     return { token: makeToken(u), user: pub(u) };
@@ -206,7 +251,7 @@ function route(method, path, b, query, token) {
   if (path === '/me') return pub(me);
   if (method === 'POST' && path === '/me/password') {
     if (!b.next || String(b.next).length < 8) fail('New password must be at least 8 characters');
-    if (hashPw(b.current || '', me.salt) !== me.password_hash) fail('Current password is wrong');
+    if (!checkPw(me, b.current || '')) fail('Current password is wrong');
     const salt = Utilities.getUuid();
     update('Users', me, { password_hash: hashPw(b.next, salt), salt, reset_requested: 'FALSE' });
     return { ok: true };
@@ -309,7 +354,7 @@ function route(method, path, b, query, token) {
     if ((x = m(/^\/admin\/faculty\/(\d+)\/reset-password$/))) {
       const u = byId('Users', x[1]);
       if (!u || u.role !== 'faculty') fail('Not found', 404);
-      const temp = Utilities.getUuid().replace(/-/g, '').slice(0, 8) + 'A#7';
+      const temp = Utilities.getUuid().replace(/-/g, '').slice(0, 10) + 'A#7';
       const salt = Utilities.getUuid();
       update('Users', u, { password_hash: hashPw(temp, salt), salt, reset_requested: 'FALSE' });
       return { ok: true, temporary_password: temp };
