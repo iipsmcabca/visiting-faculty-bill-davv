@@ -212,6 +212,33 @@ function wrongDeptPopup(fd, canRequest) {
   });
 }
 
+// Page opened from the e-mailed link: #/reset/<token>
+let RESET_TOKEN = null;
+function resetPage(tok) {
+  if (tok) { RESET_TOKEN = tok; history.replaceState(null, '', location.pathname + location.search + '#/reset'); } // hide the token from the address bar
+  if (!RESET_TOKEN) {
+    app.innerHTML = `<div class="auth-wrap"><div class="auth-card center"><h2>Link not valid</h2><p class="sub">Open the link from your e-mail again, or request a new one.</p><a class="btn" href="#/">Go to start</a></div></div>`;
+    return;
+  }
+  app.innerHTML = `<div class="auth-wrap"><div class="logo sm">${LOGO}</div><h1>Set a new password</h1>
+    <div class="auth-card"><form id="f">
+      <div class="field"><label>New password</label><input name="password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required><small class="muted">${PW_HINT}</small></div>
+      <div class="field"><label>Confirm new password</label><input name="confirm" type="password" autocomplete="new-password" required></div>
+      <button class="btn block">Save new password</button></form></div></div>`;
+  $('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = formData(e.target);
+    if (fd.password !== fd.confirm) return toast('Passwords do not match', true);
+    const why = pwProblem(fd.password, '');
+    if (why) return toast(why, true);
+    try {
+      const r = await api('/auth/reset', { method: 'POST', body: { token: RESET_TOKEN, password: fd.password } });
+      RESET_TOKEN = null;
+      modal({ title: 'Password changed', text: r.message, ok: true, buttons: [{ label: 'Sign in', primary: true, onClick: () => { location.hash = DEPT ? '#/login' : '#/'; } }] });
+    } catch (err) { modal({ title: 'Could not change password', text: err.message, buttons: [{ label: 'Request a new link', primary: true, onClick: () => { location.hash = DEPT ? '#/forgot' : '#/'; } }, { label: 'Close' }] }); }
+  };
+}
+
 function register() {
   app.innerHTML = `<div class="auth-wrap"><h1>Visiting Faculty Registration</h1>
     <div class="auth-card wide"><h2>Create Your Account</h2><p class="sub">Department: <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)} &nbsp;<a href="#/">Change</a></p><p class="sub">Your account becomes active after the ${esc(DEPT)} administrator approves it.</p>
@@ -240,13 +267,13 @@ function register() {
 
 function forgot() {
   app.innerHTML = `<div class="auth-wrap"><div class="auth-card"><h2>Forgot Password</h2><p class="sub">Department: <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)} &nbsp;<a href="#/">Change</a></p>
-    <p class="sub">Enter your registered e-mail. The administrator will reset your password and share a temporary one with you.</p>
+    <p class="sub">Enter your registered e-mail. We will e-mail you a link to set a new password (valid for 30 minutes).</p>
     <form id="f"><div class="field"><label>E-mail</label><input name="email" type="email" required></div><button class="btn block">Send Request</button></form>
     <div class="center"><a class="small-link" href="#/login">Back to Sign In</a></div></div></div>`;
   $('#f').onsubmit = async (e) => {
     e.preventDefault();
     const r = await run(() => api('/auth/forgot', { method: 'POST', body: formData(e.target) }));
-    toast(r.message); location.hash = '#/login';
+    modal({ title: 'Check your e-mail', text: r.message, ok: true, buttons: [{ label: 'Back to Sign In', primary: true, onClick: () => { location.hash = '#/login'; } }] });
   };
 }
 
@@ -574,6 +601,7 @@ async function route() {
   const [p0, p1] = parts;
   window.scrollTo(0, 0);
   try {
+    if (p0 === 'reset') return resetPage(p1); // works even before a department is chosen
     if (!p0) return selectDept();
     if (!DEPT) { location.hash = '#/'; return; }
     if (p0 === 'home') { location.hash = '#/login'; return; }

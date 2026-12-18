@@ -25,6 +25,17 @@
 ### 3. First login
 Sign in as the admin and use **Change Password** in the menu. Then set `ADMIN_PASSWORD` back to `''` in the Apps Script editor and save. It is only used once, by `setup()`. Never commit a real password to this public repo.
 
+## Forgot password
+- **Anyone, faculty or admin,** can click **Forget Password ?** and enter their e-mail. The system e-mails a **one-time link** that is valid for 30 minutes. It is sent from the Google account that runs the script, and the user sets a new password on the site.
+  - The reply is the same whether or not the e-mail exists, so the form can't be used to find out who has an account.
+  - Requests are limited to 3 per hour per e-mail.
+  - Only a SHA-256 fingerprint of the link is stored, in the **PasswordResets** tab. Requesting a new link cancels the old one.
+  - Resetting the password signs that account out everywhere.
+  - If the e-mail can't be sent (for example, Google's daily limit is used up), the account is flagged **reset requested** and an admin can reset it by hand.
+- **Run `authorizeEmail` once** in the Apps Script editor so the script may send e-mails. It sends a test e-mail to `ADMIN_EMAIL`.
+- **If the main administrator forgets the password,** run **`resetSuperAdminPassword`** in the Apps Script editor. The **Execution log** shows a temporary password, visible only to the person running it. Sign in with it and set a new password straight away.
+- Admins can still reset any faculty password by hand (**Faculty → Reset password**), and the super admin can reset department admins' passwords (**Department Admins**).
+
 ## Updating the backend
 After you edit `Code.gs`, click **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. This keeps the URL the same.
 

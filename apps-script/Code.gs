@@ -15,8 +15,10 @@
 const ADMIN_EMAIL = 'iipsmcabca@gmail.com'; // main (super) administrator
 const ADMIN_PASSWORD = ''; // set only while running setup(), then clear it again (never commit a real password)
 const DEPTS = ['IIPS', 'IMS', 'SATHM', 'SOE']; // department codes (must match the website's list)
-const SCHEMA_VERSION = '4';
+const SCHEMA_VERSION = '5';
 const SESSION_HOURS = 12;
+const SITE_URL = 'https://iipsmcabca.github.io/visiting-faculty-bill-davv/'; // used in password-reset e-mails
+const RESET_MINUTES = 30;
 
 const TABLES = {
   Users: ['id', 'name', 'email', 'password_hash', 'salt', 'role', 'status', 'reset_requested', 'created_at',
@@ -30,6 +32,8 @@ const TABLES = {
   Memberships: ['id', 'user_id', 'dept', 'status', 'created_at', 'decided_by', 'decided_at'],
   BillItems: ['bill_id', 'lecture_id', 'amount'],
   Audit: ['at', 'user_id', 'email', 'dept', 'action', 'detail'],
+  // one-time reset links: only a SHA-256 fingerprint of the link is stored
+  PasswordResets: ['token_hash', 'user_id', 'expires', 'used', 'created_at'],
 };
 const NUMERIC = ['token_version', 'user_id', 'id', 'faculty_id', 'subject_id', 'appointment_id', 'bill_id', 'lecture_id', 'rate_per_lecture', 'max_lectures',
   'hours', 'total_lectures', 'total_amount', 'amount', 'experience_years'];
@@ -89,6 +93,27 @@ function ensureSchema() {
 
 // One-time: change the existing super admin's login e-mail to ADMIN_EMAIL (password stays the same).
 // Select "updateSuperAdminEmail" in the toolbar and click Run.
+// ===== Run from the Apps Script editor =====
+// 1) authorizeEmail: run once so the script may send reset e-mails (sends a test e-mail to ADMIN_EMAIL).
+function authorizeEmail() {
+  MailApp.sendEmail(ADMIN_EMAIL, 'Visiting Faculty Management – e-mail is working',
+    'Password-reset e-mails can now be sent from this account. Remaining e-mails today: ' + MailApp.getRemainingDailyQuota());
+  Logger.log('Test e-mail sent to ' + ADMIN_EMAIL);
+}
+// 2) resetSuperAdminPassword: if the main administrator forgets the password.
+//    Shows a temporary password in the Execution log (visible only to whoever runs this here).
+//    Sign in with it; you will be asked to set a new password immediately.
+function resetSuperAdminPassword() {
+  CACHE = {};
+  const sup = rows('Users').find((u) => isSuper(u));
+  if (!sup) throw new Error('No super admin with e-mail ' + ADMIN_EMAIL + '. Run updateSuperAdminEmail() first.');
+  const temp = tempPassword();
+  setPassword(sup, temp, true);
+  CacheService.getScriptCache().remove('fail:' + sup.email);
+  audit(sup, 'super_password_reset_from_editor', '');
+  Logger.log('Temporary password for ' + sup.email + ':  ' + temp + '   (sign in, then set a new password)');
+}
+
 function updateSuperAdminEmail() {
   CACHE = {};
   const email = ADMIN_EMAIL.toLowerCase().trim();
@@ -279,6 +304,29 @@ function audit(u, action, detail) {
     insert('Audit', { at: now(), user_id: u ? u.id : '', email: u ? u.email : '', dept: u ? (u.dept || (isSuper(u) ? 'ALL' : '')) : '', action, detail: String(detail || '').slice(0, 300) });
   } catch (e) { console.error('audit failed', e); }
 }
+// ---- e-mailed reset links ----
+function sha256(str) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, str, Utilities.Charset.UTF_8)
+    .map((x) => ('0' + (x & 255).toString(16)).slice(-2)).join('');
+}
+function sendResetEmail(u) {
+  if (MailApp.getRemainingDailyQuota() < 1) throw new Error('daily e-mail quota used up');
+  const tok = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  // older unused links for this user stop working
+  rows('PasswordResets').filter((r) => r.user_id === u.id && r.used !== 'TRUE').forEach((r) => update('PasswordResets', r, { used: 'TRUE' }));
+  insert('PasswordResets', { token_hash: sha256(tok), user_id: u.id, expires: new Date(Date.now() + RESET_MINUTES * 60e3).toISOString(), used: 'FALSE', created_at: now() });
+  const link = SITE_URL + '#/reset/' + tok;
+  const text = 'Dear ' + u.name + ',\n\nWe received a request to reset your password for Unified Visiting Faculty Management, DAVV.\n\n'
+    + 'Open this link to set a new password (valid for ' + RESET_MINUTES + ' minutes, works once):\n' + link + '\n\n'
+    + 'If you did not ask for this, ignore this e-mail – your password will not change.\n\nDAVV, Indore';
+  const html = '<p>Dear ' + escHtml(u.name) + ',</p><p>We received a request to reset your password for <b>Unified Visiting Faculty Management, DAVV</b>.</p>'
+    + '<p><a href="' + link + '" style="background:#0052d4;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;display:inline-block">Set a new password</a></p>'
+    + '<p style="color:#555">The link is valid for ' + RESET_MINUTES + ' minutes and works once. If you did not ask for this, ignore this e-mail – your password will not change.</p><p>DAVV, Indore</p>';
+  MailApp.sendEmail({ to: u.email, subject: 'Reset your password – Visiting Faculty Management, DAVV', body: text, htmlBody: html, name: 'DAVV Visiting Faculty' });
+  audit(u, 'reset_link_sent', '');
+}
+function escHtml(v) { return String(v || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
 // ---- department memberships (faculty) ----
 function membership(userId, dept) { return rows('Memberships').find((mb) => mb.user_id === userId && mb.dept === dept); }
 function memberships(userId) { return rows('Memberships').filter((mb) => mb.user_id === userId).map((mb) => ({ dept: mb.dept, status: mb.status })); }
@@ -379,11 +427,34 @@ function route(method, path, b, query, token, dept) {
     return { token: makeToken(u), user: pub(u) };
   }
   if (method === 'POST' && path === '/auth/forgot') {
+    const GENERIC = { ok: true, message: 'If this e-mail is registered, a password-reset link has been sent to it (valid for ' + RESET_MINUTES + ' minutes). Check your inbox and spam folder. If it does not arrive, contact your department administrator.' };
     const fe = String(b.email || '').toLowerCase().trim().slice(0, 120);
-    if (limitHit('forgot:' + fe, 3, 3600)) return { ok: true, message: 'If this e-mail is registered, the administrator will reset your password and share it with you.' };
-    const u = rows('Users').find((r) => r.email === fe && r.role === 'faculty');
-    if (u) update('Users', u, { reset_requested: 'TRUE' });
-    return { ok: true, message: 'If this e-mail is registered, the administrator will reset your password and share it with you.' };
+    if (!EMAIL_RE.test(fe) || limitHit('forgot:' + fe, 3, 3600)) return GENERIC;
+    const u = rows('Users').find((r) => r.email === fe && r.status !== 'rejected');
+    if (!u) return GENERIC;
+    try {
+      sendResetEmail(u);
+    } catch (e) {
+      console.error('reset e-mail failed', e);
+      update('Users', u, { reset_requested: 'TRUE' }); // fallback: admin resets it by hand
+    }
+    return GENERIC;
+  }
+  if (method === 'POST' && path === '/auth/reset') {
+    const tok = String(b.token || '');
+    if (!/^[A-Za-z0-9]{40,80}$/.test(tok)) fail('This reset link is invalid. Request a new one.');
+    if (limitHit('resetTry:' + tok.slice(0, 12), 10, 3600)) fail('Too many attempts. Request a new link.', 429);
+    const h = sha256(tok);
+    const pr = rows('PasswordResets').find((r) => safeEqual(r.token_hash, h));
+    if (!pr || pr.used === 'TRUE' || new Date(pr.expires).getTime() < Date.now()) fail('This reset link has expired or was already used. Request a new one.');
+    const u = byId('Users', pr.user_id);
+    if (!u || u.status === 'rejected') fail('This reset link is invalid. Request a new one.');
+    requireStrong(b.password, u.email);
+    setPassword(u, b.password, false);
+    rows('PasswordResets').filter((r) => r.user_id === u.id && r.used !== 'TRUE').forEach((r) => update('PasswordResets', r, { used: 'TRUE' }));
+    CacheService.getScriptCache().remove('fail:' + u.email);
+    audit(u, 'password_reset_by_email', '');
+    return { ok: true, message: 'Your password has been changed. You can now sign in with the new password.' };
   }
 
   // ---- any signed-in user ----
