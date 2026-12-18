@@ -47,6 +47,9 @@ Faculty registers → admin approves → admin adds subjects → admin issues an
 - Typed values that start with `= + - @` are stored as plain text, never as formulas.
 - Anyone with edit access to the Google Sheet can see all the data, so keep it shared with the office only.
 
+## Releasing frontend changes
+After you change `app.js`, `styles.css` or `config.js`, increase the `?v=` number on their links in `index.html`. Otherwise browsers may keep running the old copy.
+
 ## Customise
 - Institute name, address, phone and e-mail: the `CONFIG` block at the top of `app.js`.
 - Letter and bill wording: `letterView()` and `billView()` in `app.js`.

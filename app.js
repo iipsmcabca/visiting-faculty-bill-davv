@@ -8,7 +8,7 @@ const DEPTS = {
 const TAGLINE = 'A streamlined digital ecosystem for administrative management, appointment coordination, and academic collaboration with visiting faculty members.';
 let DEPT = localStorage.getItem('vfms_dept');
 if (!DEPTS[DEPT]) DEPT = null;
-const CONFIG = {};
+const CONFIG = { tagline: TAGLINE };
 function applyDept() {
   const d = DEPTS[DEPT] || {};
   CONFIG.appTitle = DEPT ? `Unified Visiting Faculty Management, ${DEPT}, DAVV` : 'Unified Visiting Faculty Management, DAVV';
