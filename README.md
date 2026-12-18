@@ -28,11 +28,11 @@ Sign in as the admin and use **Change Password** in the menu. Then set `ADMIN_PA
 ## Bill format (Annexure-IV)
 - **Faculty fill the bill details once, at registration.** They can edit them later in **My Profile**.
   - Personal: Name, Mobile, Address, Qualification, Designation, and UVFIN (if allotted).
-  - Payment: PAN, Aadhaar, SBI account number (typed twice), SBI IFSC, and income-tax deduction %.
+  - Payment: PAN, Aadhaar, bank name, account number (typed twice), IFSC, and income-tax deduction %. Any bank is accepted.
 - **Checks:**
   - PAN format, with 4th letter P for an individual.
   - Aadhaar checksum (Verhoeff).
-  - IFSC must start with `SBIN0`, because State Bank of India is compulsory.
+  - IFSC must be a valid 11-character code (4 letters, 0, then 6 letters or digits).
   - The same PAN or Aadhaar can't be used on two accounts.
   - The faculty member must tick the declaration.
 - Admins see PAN, Aadhaar and account number masked. Revealing them is recorded in the Audit tab, and changes to bank or identity details are audited too.

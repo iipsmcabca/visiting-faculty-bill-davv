@@ -306,7 +306,8 @@ function billDetailsProblem(fd) {
   if (!aadhaarOk(digits(fd.aadhaar))) return 'Aadhaar number is not valid. Please check the 12 digits.';
   if (!/^[0-9]{9,18}$/.test(digits(fd.account_no))) return 'Account number must be 9–18 digits';
   if (digits(fd.account_no) !== digits(fd.account_no_confirm)) return 'Account numbers do not match';
-  if (!/^SBIN0[A-Z0-9]{6}$/.test(String(fd.ifsc || '').toUpperCase())) return 'IFSC must be a State Bank of India code, like SBIN0001234';
+  if (!String(fd.bank_name || '').trim()) return 'Enter your bank name';
+  if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(fd.ifsc || '').toUpperCase())) return 'IFSC looks wrong. It should be 11 characters, like SBIN0001234';
   return '';
 }
 function billDetailsForm(p = {}) {
@@ -322,11 +323,12 @@ function billDetailsForm(p = {}) {
       <div class="field"><label>UVFIN <span class="muted">(Unified Visiting Faculty ID No., if allotted)</span></label><input name="uvfin" value="${v('uvfin')}" maxlength="20" style="text-transform:uppercase"></div>
     </div>
     <div class="field"><label>Address *</label><textarea name="address" maxlength="300" required>${v('address')}</textarea></div>
-    <div class="form-sec"><span class="form-sec-no">2</span>Bank &amp; identity details <small>for payment – State Bank of India account compulsory</small></div>
+    <div class="form-sec"><span class="form-sec-no">2</span>Bank &amp; identity details <small>for payment of your honorarium</small></div>
     <div class="grid2">
       <div class="field"><label>PAN Card No. *</label><input name="pan" value="${v('pan')}" maxlength="10" required style="text-transform:uppercase" placeholder="ABCPE1234F"></div>
       <div class="field"><label>Aadhaar No. *</label><input name="aadhaar" value="${v('aadhaar')}" inputmode="numeric" maxlength="14" required placeholder="12 digits" autocomplete="off"></div>
-      <div class="field"><label>Bank Name</label><input value="State Bank of India" disabled></div>
+      <div class="field"><label>Bank Name *</label><input name="bank_name" value="${v('bank_name')}" maxlength="100" required placeholder="e.g. State Bank of India" list="bankList"></div>
+      <datalist id="bankList">${['State Bank of India', 'Punjab National Bank', 'Bank of Baroda', 'Canara Bank', 'Union Bank of India', 'Bank of India', 'Central Bank of India', 'Indian Bank', 'HDFC Bank', 'ICICI Bank', 'Axis Bank', 'Kotak Mahindra Bank', 'IDBI Bank', 'Yes Bank'].map((x) => `<option value="${x}">`).join('')}</datalist>
       <div class="field"><label>IFSC Code *</label><input name="ifsc" value="${v('ifsc')}" maxlength="11" required style="text-transform:uppercase" placeholder="SBIN0001234"></div>
       <div class="field"><label>Account No. *</label><input name="account_no" value="${v('account_no')}" inputmode="numeric" maxlength="18" required autocomplete="off"></div>
       <div class="field"><label>Re-enter Account No. *</label><input name="account_no_confirm" value="${v('account_no')}" inputmode="numeric" maxlength="18" required autocomplete="off"></div>
@@ -520,7 +522,7 @@ A.faculty = async (filter = 'pending') => {
   const rows = await api('/admin/faculty' + (filter === 'all' ? '' : '?status=' + filter));
   c.innerHTML = `<div class="page-head"><div><h2>Faculty</h2><p class="muted">PAN and account numbers are masked; click Show to reveal.</p></div></div>
     <div class="tabs">${['pending', 'approved', 'rejected', 'all'].map((t) => `<button data-tab="${t}" class="${t === filter ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
-    <div class="panel">${table(['Name', 'Contact', 'Designation / Org', 'Also teaches in', 'PAN / Aadhaar', 'Bank (SBI)', 'Status', ''],
+    <div class="panel">${table(['Name', 'Contact', 'Designation / Org', 'Also teaches in', 'PAN / Aadhaar', 'Bank', 'Status', ''],
     rows.map((f) => `<tr><td><b>${esc(f.name)}</b>${f.reset_requested ? '<br><span class="badge pending">reset requested</span>' : ''}</td>
       <td>${esc(f.email)}<br><span class="muted">${esc(f.phone || '')}</span></td>
       <td>${esc(f.designation || '')}<br><span class="muted">${esc(f.organization || '')}</span></td><td>${esc(f.other_depts || '—')}</td>
@@ -719,7 +721,7 @@ async function billView(id) {
       <div class="ax-bottom">
         <div class="ax-bank">
           <div>Pan Card No. ${fill(b.pan, 150)}</div><div>A/c No. ${fill(b.account_no, 170)}</div>
-          <div>Bank Name ${fill(b.bank_name || 'State Bank of India', 150)}</div><div class="ax-small">(State bank of India Compulsory)</div>
+          <div>Bank Name ${fill(b.bank_name, 150)}</div>
           <div>IFSC Code ${fill(b.ifsc, 120)}</div><div>Aadhaar No. ${fill(String(b.aadhaar || '').replace(/(\d{4})(?=\d)/g, '$1 '), 150)}</div>
         </div>
         <div class="ax-signs"><div class="sg">Name &amp; Signature of Visiting Faculty</div><div class="sg">Verified by Coordinator (Name &amp; Signature)</div></div>

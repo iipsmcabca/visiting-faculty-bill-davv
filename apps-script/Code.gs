@@ -382,7 +382,6 @@ const clean = (o) => { const c = Object.assign({}, o); delete c._row; delete c.p
 const PROFILE_FIELDS = ['phone', 'designation', 'organization', 'qualification', 'specialization', 'experience_years', 'address', 'pan', 'bank_name', 'account_no', 'ifsc'];
 
 // ---- details printed on the Annexure-IV bill (filled once at registration, editable in My Profile) ----
-const BANK_NAME = 'State Bank of India'; // Annexure-IV: "State Bank of India Compulsory"
 const VD = [[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],[4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]];
 const VP = [[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],[9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]];
 function aadhaarOk(n) { // 12 digits, not starting with 0/1, valid Verhoeff check digit
@@ -410,12 +409,12 @@ function billDetails(b) {
   if (!/^[0-9]{9,18}$/.test(d.account_no)) fail('Account number must be 9–18 digits');
   if (b.account_no_confirm != null && String(b.account_no_confirm).replace(/\s/g, '') !== d.account_no) fail('Account numbers do not match');
   d.ifsc = txt(b.ifsc, 11, 'IFSC', true).toUpperCase();
-  if (!/^SBIN0[A-Z0-9]{6}$/.test(d.ifsc)) fail('IFSC must be a State Bank of India code, like SBIN0001234');
-  d.bank_name = BANK_NAME;
+  if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(d.ifsc)) fail('IFSC looks wrong. It should be 11 characters, like SBIN0001234');
+  d.bank_name = txt(b.bank_name, 100, 'Bank name', true);
   d.tds_percent = b.tds_percent === '' || b.tds_percent == null ? '' : num(b.tds_percent, 0, 30, 'Income-tax deduction %');
   return d;
 }
-const REQUIRED_ON_BILL = { phone: 'Mobile', address: 'Address', qualification: 'Qualification', designation: 'Designation', pan: 'PAN', aadhaar: 'Aadhaar', account_no: 'Account number', ifsc: 'IFSC' };
+const REQUIRED_ON_BILL = { bank_name: 'Bank name', phone: 'Mobile', address: 'Address', qualification: 'Qualification', designation: 'Designation', pan: 'PAN', aadhaar: 'Aadhaar', account_no: 'Account number', ifsc: 'IFSC' };
 function profileMissing(u) { return Object.keys(REQUIRED_ON_BILL).filter((k) => !String(u[k] || '').trim()).map((k) => REQUIRED_ON_BILL[k]); }
 
 function route(method, path, b, query, token, dept) {
