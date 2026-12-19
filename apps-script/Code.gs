@@ -15,7 +15,7 @@
 const ADMIN_EMAIL = 'iipsmcabca@gmail.com'; // main (super) administrator
 const ADMIN_PASSWORD = ''; // set only while running setup(), then clear it again (never commit a real password)
 const DEPTS = ['IIPS', 'IMS', 'SATHM', 'SOE']; // department codes (must match the website's list)
-const SCHEMA_VERSION = '10';
+const SCHEMA_VERSION = '11';
 const SESSION_HOURS = 12;
 const SITE_URL = 'https://iipsmcabca.github.io/visiting-faculty-bill-davv/'; // used in password-reset e-mails
 const RESET_MINUTES = 30;
@@ -25,7 +25,8 @@ const TABLES = {
     'phone', 'designation', 'organization', 'qualification', 'specialization', 'experience_years', 'address',
     'pan', 'bank_name', 'account_no', 'ifsc', 'updated_at', 'dept', 'must_change', 'token_version', 'aadhaar', 'uvfin', 'tds_percent',
     'programs', 'created_by', // programs: Program Incharge (role 'pi') scope, comma separated; empty = all programmes
-    'kind'], // kind = 'staff': registered as Program Incharge / staff – no bill details, never allotted subjects or billed
+    'kind', // kind = 'staff': registered as Program Incharge / staff – no bill details, never allotted subjects or billed
+    'salutation'], // Dr. / Prof. / Mr. / Ms. / Mrs. / CA. – printed before the name on the bill
   Subjects: ['id', 'code', 'name', 'program', 'semester', 'created_at', 'dept'],
   // new columns are always added at the END so existing rows stay aligned
   Appointments: ['id', 'faculty_id', 'subject_id', 'session', 'rate_per_lecture', 'max_lectures', 'letter_no', 'status', 'created_at',
@@ -383,6 +384,8 @@ function inScope(u, program) {
 }
 const mask = (v, keep) => { keep = keep || 4; v = v || ''; return v ? '•'.repeat(Math.max(0, v.length - keep)) + v.slice(-keep) : ''; };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SALUTATIONS = ['', 'Dr.', 'Prof.', 'Mr.', 'Ms.', 'Mrs.', 'CA.'];
+const MONTH_LIMIT = 30000; // DAVV: a visiting faculty member is paid at most Rs 30,000 per month
 const RATES = [200, 400, 800]; // per-hour rates used by the university
 const TYPES = ['Theory', 'Practical'];
 const SECTIONS = ['', 'A', 'B', 'C'];
@@ -449,6 +452,8 @@ function aadhaarOk(n) { // 12 digits, not starting with 0/1, valid Verhoeff chec
 function billDetails(b) {
   const d = {};
   d.name = txt(b.name, 100, 'Full name', true);
+  d.salutation = String(b.salutation || '').trim();
+  if (SALUTATIONS.indexOf(d.salutation) < 0) fail('Choose a valid title');
   d.phone = String(b.phone || '').replace(/[\s-]/g, '').replace(/^(\+91|0)/, '');
   if (!/^[6-9][0-9]{9}$/.test(d.phone)) fail('Enter a valid 10-digit mobile number');
   d.address = txt(b.address, 300, 'Address', true);
@@ -472,6 +477,25 @@ function billDetails(b) {
 }
 const REQUIRED_ON_BILL = { bank_name: 'Bank name', phone: 'Mobile', address: 'Address', qualification: 'Qualification', designation: 'Designation', pan: 'PAN', aadhaar: 'Aadhaar', account_no: 'Account number', ifsc: 'IFSC' };
 function isStaff(u) { return !!u && u.kind === 'staff'; }
+// Classes in date/time order until the monthly limit is reached; later classes are left out of the bill
+function capToLimit(lecs) {
+  const sorted = lecs.slice().sort((p, q) => (p.lecture_date + (p.start_time || '')).localeCompare(q.lecture_date + (q.start_time || '')));
+  let total = 0; const kept = [], left = [];
+  sorted.forEach((l) => { const a = Number(l.amount || 0); if (total + a <= MONTH_LIMIT + 0.001) { kept.push(l); total += a; } else left.push(l); });
+  return { kept, left };
+}
+function billItem(l, amount) {
+  return { lecture_date: l.lecture_date, hours: l.hours, topic: l.topic, amount: amount, code: l.code, subject_name: l.subject_name, program: l.program,
+    semester: l.semester, section: l.section, session: l.session, type: l.type, start_time: l.start_time || '', end_time: l.end_time || '',
+    rate: l.rate_per_hour || l.rate_per_lecture, per: l.rate_per_hour ? 'hour' : 'lecture' };
+}
+// Everything printed on the bill: faculty details + bill/preview fields (no password or token fields)
+function billPayload(f, extra) {
+  const out = Object.assign(clean(f), extra, { faculty_name: f.name });
+  delete out.reset_requested; delete out.token_version; delete out.must_change; delete out.programs; delete out.created_by;
+  out.items.sort((p, q) => (p.lecture_date + p.start_time).localeCompare(q.lecture_date + q.start_time));
+  return out;
+}
 function profileMissing(u) { if (isStaff(u)) return []; return Object.keys(REQUIRED_ON_BILL).filter((k) => !String(u[k] || '').trim()).map((k) => REQUIRED_ON_BILL[k]); }
 
 // Records one class. Faculty entries wait for verification; entries made by the office are verified at once.
@@ -506,8 +530,10 @@ function generateBill(f, month, D, actor) {
   if (dup) fail('A bill for this month already exists (Bill No. ' + dup.id + '). Delete it first if you need to generate it again.');
   const billed = rows('BillItems').map((i) => i.lecture_id);
   const all = rows('Lectures').map(lectureView).filter((l) => l.faculty_id === f.id && l.dept === D && String(l.lecture_date).slice(0, 7) === month && billed.indexOf(l.id) < 0);
-  const lecs = all.filter((l) => l.status === 'verified');
+  const capped = capToLimit(all.filter((l) => l.status === 'verified'));
+  const lecs = capped.kept, excluded = capped.left.length;
   const waiting = all.filter((l) => l.status === 'submitted').length;
+  if (!lecs.length && excluded) fail('Each verified class in this month would take the total above the Rs ' + MONTH_LIMIT + ' monthly limit.');
   if (!lecs.length) fail(waiting ? waiting + ' class(es) in this month are waiting for verification by the office. Verify them first.' : 'No classes recorded for this month');
   const total = Math.round(lecs.reduce((t, l) => t + Number(l.amount), 0) * 100) / 100;
   const hours = lecs.reduce((t, l) => t + Number(l.hours || 0), 0);
@@ -518,7 +544,7 @@ function generateBill(f, month, D, actor) {
   sh.getRange(sh.getLastRow() + 1, 1, values.length, 3).setNumberFormat('@').setValues(values.map((r) => r.map(String)));
   delete CACHE.BillItems;
   audit(actor, 'bill_generated', '#' + bill.id + ' ' + f.email + ' ' + month + ' ₹' + total);
-  return { ok: true, id: bill.id, total_lectures: lecs.length, total_hours: hours, total_amount: total, waiting, over_limit: total > 30000 };
+  return { ok: true, id: bill.id, total_lectures: lecs.length, total_hours: hours, total_amount: total, waiting, excluded, over_limit: total > MONTH_LIMIT };
 }
 
 function route(method, path, b, query, token, dept) {
@@ -643,15 +669,8 @@ function route(method, path, b, query, token, dept) {
     const f = byId('Users', bill.faculty_id);
     if (me.role !== 'admin' && bill.faculty_id !== me.id) fail('Not allowed', 403);
     if (me.role === 'admin' && !inD(billDept(bill))) fail('Not allowed', 403);
-    const items = rows('BillItems').filter((i) => i.bill_id === bill.id).map((i) => {
-      const l = lectureView(byId('Lectures', i.lecture_id));
-      return { lecture_date: l.lecture_date, hours: l.hours, topic: l.topic, amount: i.amount, code: l.code, subject_name: l.subject_name, program: l.program,
-        semester: l.semester, section: l.section, session: l.session, type: l.type, start_time: l.start_time || '', end_time: l.end_time || '',
-        rate: l.rate_per_hour || l.rate_per_lecture, per: l.rate_per_hour ? 'hour' : 'lecture' };
-    }).sort((p, q) => (p.lecture_date + p.start_time).localeCompare(q.lecture_date + q.start_time));
-    const out = Object.assign(clean(f), clean(bill), { faculty_name: f.name, dept: billDept(bill), items });
-    delete out.reset_requested; delete out.token_version; delete out.must_change;
-    return out;
+    const items = rows('BillItems').filter((i) => i.bill_id === bill.id).map((i) => billItem(lectureView(byId('Lectures', i.lecture_id)), i.amount));
+    return billPayload(f, Object.assign(clean(bill), { dept: billDept(bill), items }));
   }
   if ((x = m(/^\/appointments\/(\d+)$/)) && method === 'GET') {
     const a = byId('Appointments', x[1]);
@@ -721,6 +740,25 @@ function route(method, path, b, query, token, dept) {
       if (!l || !a || a.faculty_id !== me.id || l.status !== 'submitted') fail('Only lectures that are not yet verified can be removed');
       removeRows('Lectures', (r) => r.id === l.id);
       return { ok: true };
+    }
+    // Bill preview for any month: the generated bill if there is one, else the verified classes (up to the monthly limit)
+    if (path === '/my/bill-preview' && method === 'GET') {
+      if (isStaff(me)) fail('This is a Program Incharge / staff account. It does not claim honorarium bills.');
+      const month = String(query.month || '');
+      if (!monthOk(month)) fail('Choose a month');
+      const bill = rows('Bills').find((bl) => bl.faculty_id === me.id && billDept(bl) === D && bl.month === month);
+      const billedIds = rows('BillItems').map((i) => i.lecture_id);
+      const all = rows('Lectures').map(lectureView).filter((l) => l.faculty_id === me.id && l.dept === D && String(l.lecture_date).slice(0, 7) === month);
+      const waiting = all.filter((l) => l.status === 'submitted' && billedIds.indexOf(l.id) < 0).length;
+      if (bill) {
+        const items = rows('BillItems').filter((i) => i.bill_id === bill.id).map((i) => billItem(lectureView(byId('Lectures', i.lecture_id)), i.amount));
+        return billPayload(me, Object.assign(clean(bill), { dept: D, items, generated: true, waiting, excluded: 0, profile_missing: profileMissing(me) }));
+      }
+      const capped = capToLimit(all.filter((l) => l.status === 'verified' && billedIds.indexOf(l.id) < 0));
+      const items = capped.kept.map((l) => billItem(l, l.amount));
+      return billPayload(me, { id: null, generated: false, dept: D, month, session: sessionOf(month + '-01'), status: 'preview',
+        total_amount: Math.round(items.reduce((t, i) => t + Number(i.amount), 0) * 100) / 100, total_hours: items.reduce((t, i) => t + Number(i.hours || 0), 0),
+        total_lectures: items.length, items, waiting, excluded: capped.left.length, profile_missing: profileMissing(me) });
     }
     if (path === '/my/bills' && method === 'GET') return rows('Bills').filter((bl) => bl.faculty_id === me.id && billDept(bl) === D).sort(desc('created_at')).map(clean);
     if (path === '/my/bills' && method === 'POST') return generateBill(me, String(b.month || ''), D, me);
