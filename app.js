@@ -1222,7 +1222,7 @@ const docShell = (back, inner) => {
   $('#docPrint').onclick = () => window.print();
 };
 
-// Printed in the DAVV "ANNEXURE-IV" format, with the Teaching Attendance sheet as page 2
+// Printed exactly like the original system's bill: Annexure-IV (pages 1–2) + Visiting Faculty Teaching Attendance (page 3)
 async function billView(id) {
   const b = await api('/bills/' + id);
   docShell('bills', billHTML(b));
@@ -1233,78 +1233,79 @@ function billHTML(b) {
   const mon = new Date(month + '-01T00:00:00');
   const monthName = mon.toLocaleDateString('en-IN', { month: 'long' }), year = mon.getFullYear();
   const session2 = b.session || sessionOf(month + '-01');
-  // one row per programme / semester / subject / rate
+  const today = new Date().toLocaleDateString('en-GB');
+  // one row per programme / semester / subject / rate (sections together, as in the original)
   const groups = [];
   b.items.forEach((it) => {
-    const key = [it.program, it.semester, it.section, it.code, it.type, it.rate].join('|');
+    const key = [it.program, it.semester, it.code, it.rate].join('|');
     let g = groups.find((x) => x.key === key);
-    if (!g) { g = { key, code: it.code, name: it.subject_name, program: it.program, semester: it.semester, section: it.section, type: it.type, rate: it.rate, per: it.per, items: [], hrs: 0, amt: 0 }; groups.push(g); }
+    if (!g) { g = { key, code: it.code, name: it.subject_name, program: it.program, semester: it.semester, rate: it.rate, per: it.per, items: [], hrs: 0, amt: 0 }; groups.push(g); }
     g.items.push(it); g.hrs += Number(it.hours || 0); g.amt += Number(it.amount || 0);
   });
   const totalHrs = groups.reduce((t, g) => t + g.hrs, 0);
-  const types = [...new Set(b.items.map((it) => it.type).filter(Boolean))].join(' / ');
-  const uv = String(b.uvfin || '').padEnd(11, ' ').slice(0, Math.max(11, String(b.uvfin || '').length)).split('');
-  const boxes = uv.map((ch) => `<span class="box">${esc(ch.trim())}</span>`).join('');
-  const blank = (w) => `<span class="blank" style="min-width:${w}px"></span>`;
-  const fill = (v, w) => `<span class="fillv" style="min-width:${w}px">${esc(v || '')}</span>`;
-  const over = b.total_amount > 30000; // older bills made before the monthly limit was applied
-  const header = `<div class="ax-head"><img src="assets/davv-logo.jpg" alt="DAVV logo" class="ax-logo">
-      <div class="ax-titles"><div class="ax-annex">ANNEXURE -IV</div><div class="ax-uni">DEVI AHILYA VISHWAVIDYALAYA, INDORE</div>
-      <div class="ax-dept">Department/School/Centre ${fill(dep, 260)}</div></div></div>`;
-  const days = new Date(year, mon.getMonth() + 1, 0).getDate();
-  const perWeek = Math.round((totalHrs / (days / 7)) * 10) / 10;
+  const uv = String(b.uvfin || '').toUpperCase().split('');
+  const boxes = Array.from({ length: Math.max(15, uv.length) }, (_, i) => `<span>${esc(uv[i] || '')}</span>`).join('');
+  const ln = (v, cls = '') => `<span class="vb-ln ${cls}">${v === '' || v == null ? '&nbsp;' : esc(v)}</span>`;
+  const head = (annex) => `<div class="vb-head"><img src="assets/davv-logo.jpg" alt="DAVV logo" class="vb-logo"><div class="vb-titles">
+      ${annex ? '<div class="vb-annex">ANNEXURE -IV</div>' : ''}<div class="vb-uni">DEVI AHILYA VISHWAVIDYALAYA, INDORE</div>
+      <div>Department/School/Centre</div><div class="vb-dept">${esc(dep)}</div></div></div>`;
+  const hr = (h) => `${dmy(h.lecture_date)} (${Number(h.hours)} Hrs)`;
   return `
-    ${over ? '<div class="ax-warn no-print">⚠ Total exceeds the Rs 30,000 monthly limit. Check before submitting.</div>' : ''}
-    <div class="ax">
-      ${header}
-      <div class="ax-row">Page No. of Attendance Register ${blank(90)} &nbsp; S.No. ${blank(90)} <span class="ax-billno">${b.id ? 'Bill No. ' + b.id : 'Preview'}</span></div>
-      <div class="ax-title">Bill For Claiming Remuneration/Honorarium for Visiting Faculty</div>
-      <div class="ax-uvfin"><div class="boxes">${boxes}</div><div class="cap">UVFIN (Unified Visiting Faculty ID No.)</div></div>
-      <div class="ax-row">Name ${fill(fullName(b), 560)}</div>
-      <div class="ax-row">Address ${fill(b.address, 545)}</div>
-      <div class="ax-row">Mob No. ${fill(b.phone, 150)} &nbsp; Qualification ${fill(b.qualification, 260)}</div>
-      <div class="ax-row">Month ${fill(monthName, 90)} Year ${fill(year, 60)} Date of Submission ${fill(new Date().toLocaleDateString('en-GB'), 100)} Theory/Practical ${fill(types, 70)} ${fill(perWeek, 28)} hrs/week</div>
-      <table class="ax-table"><thead><tr><th>Program</th><th>Semester</th><th>Subject</th><th>Dates with Duration (Hrs.)</th><th>Total Hrs.</th><th>Rate</th><th>Amount</th></tr></thead><tbody>
-        ${groups.map((g) => `<tr><td>${esc(g.program)}</td><td>${g.semester ? 'Semester ' + esc(g.semester) : ''}${g.section ? '<br>Sec ' + esc(g.section) : ''}</td><td>${esc(g.name)} (${esc(g.code)})${g.type ? `<br><small>${esc(g.type)}</small>` : ''}</td>
-          <td class="dates">${g.items.map((it) => `${dmy(it.lecture_date)} (${Number(it.hours)} Hr${Number(it.hours) === 1 ? '' : 's'})`).join('<br>')}</td>
-          <td class="c">${g.hrs}</td><td class="r">${rupees(g.rate)}${g.per === 'lecture' ? '/lec' : ''}</td><td class="r">${rupees(g.amt)}</td></tr>`).join('')}
-        ${Array.from({ length: Math.max(0, 3 - groups.length) }, () => '<tr class="emptyrow"><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('')}
+    ${b.total_amount > 30000 ? '<div class="ax-warn no-print">⚠ Total exceeds the Rs 30,000 monthly limit. Check before submitting.</div>' : ''}
+    <div class="vb">
+      ${head(true)}
+      <div class="vb-row sp"><span>Page No. of Attendance Register ${ln('', 'w140')}</span><span>S.No. ${ln('', 'w140')}</span></div>
+      <div class="vb-title">Bill For Claiming Remuneration/Honorarium for Visiting Faculty</div>
+      <div class="vb-uvfin"><span class="cap">UVFIN (Unified Visiting Faculty ID No.)</span><span class="vb-boxes">${boxes}</span></div>
+      <div class="vb-row"><span class="lbl">Name</span>${ln(fullName(b), 'grow')}</div>
+      <div class="vb-row"><span class="lbl">Address</span>${ln(b.address, 'grow')}</div>
+      <div class="vb-row end"><span class="lbl">Mob No.</span>${ln(b.phone, 'w340')}<span class="gap">Qualification</span>${ln(b.qualification, 'grow')}</div>
+      <div class="vb-row end"><span class="lbl">Month</span>${ln(monthName, 'w100 c')}<span>Year</span>${ln(year, 'w80 c')}<span class="two">Date of<br>Submission</span>${ln(today, 'w125 c')}
+        <span>Theory/Practical</span>${ln(totalHrs, 'w70 c')}<span class="two">per<br>week</span></div>
+      <table class="vb-table"><thead><tr><th>Program</th><th>Semester</th><th>Subject</th><th>Dates with<br>Duration (Hrs.)</th><th>Total<br>Hrs.</th><th>Rate</th><th>Amount</th></tr></thead><tbody>
+        ${groups.map((g) => `<tr><td>${esc(g.program)}</td><td>${g.semester ? 'Semester ' + esc(g.semester) : ''}</td><td>${esc(g.name)} (${esc(g.code)})</td>
+          <td class="dates">${g.items.map(hr).join('<br>')}</td><td>${g.hrs}</td><td>${rupees(g.rate)}</td><td>${rupees(g.amt)}</td></tr>`).join('')}
+        ${groups.length ? '' : '<tr><td colspan="7" class="vb-none">No verified classes in this month</td></tr>'}
       </tbody></table>
-      <div class="ax-small">*Total amount should not exceed the maximum limit of remuneration for a month.</div>
-      <div class="ax-row">Total Hours ${fill(totalHrs, 70)} Total Amount ${fill(rupees(b.total_amount), 120)}</div>
-      <div class="ax-row">(Amount in Words ${fill(inWords(b.total_amount) + ' Rupees Only', 480)})</div>
-      <div class="ax-notes"><b>Note:</b><ol type="A">
-        <li>Rate of Remuneration will be as per university rules.</li><li>Faculty members are requested to complete all the above entries.</li>
-        <li>Rates to be verified as per visiting faculty attendance register and signed by authorized person.</li><li>Fill this form for theory/practical classes for every month.</li>
-        <li>Faculty should not be paid excess amount of Rs 30,000/- PM from D.A.V.V.</li><li>Verified visiting faculty Teaching attendance details should be attached with this bill.</li></ol></div>
-      <div class="ax-under"><div class="ax-title" style="margin:6px 0">UNDERTAKING</div>
-        <p>I was directed and permitted by the Head to engage the above Classes. For this I have submitted this bill. I therefore, request you to deduct ${fill(b.tds_percent !== '' && b.tds_percent != null ? b.tds_percent : '', 40)}% against Income Tax Returns from my payment. Further, I certify that total amount received per month doesn't exceed the maximum permissible limit of remuneration of any amount paid by D.A.V.V. which is Rs. 30,000/- at present.</p></div>
-      <div class="ax-bottom">
-        <div class="ax-bank">
-          <div>Pan Card No. ${fill(b.pan, 150)}</div><div>A/c No. ${fill(b.account_no, 170)}</div>
-          <div>Bank Name ${fill(b.bank_name, 150)}</div>
-          <div>IFSC Code ${fill(b.ifsc, 120)}</div><div>Aadhaar No. ${fill(String(b.aadhaar || '').replace(/(\d{4})(?=\d)/g, '$1 '), 150)}</div>
-        </div>
-        <div class="ax-signs"><div class="sg">Name &amp; Signature of Visiting Faculty</div><div class="sg">Name &amp; Signature of Batch Mentor</div></div>
-      </div>
-      <div class="ax-row" style="margin-top:14px">Date : ${blank(120)}</div>
-      <div class="ax-foot"><div>Received Payments of Rs. ${fill(rupees(b.total_amount), 100)}<br><br>Cheque No. ${blank(120)}</div>
-        <div class="ax-signs" style="flex:0 0 46%"><div class="sg">Verified by Coordinator (Name &amp; Signature)</div><div class="sg">Signature Director/Head (Name &amp; Seal)</div></div></div>
+      <div class="vb-small">*Total amount should not exceed the maximum limit of remuneration for a month.</div>
+      <div class="vb-row end vb-tot"><span class="lbl big">Total Hours</span>${ln(totalHrs, 'w80 c')}<span class="big">Total Amount</span>${ln(rupees(b.total_amount), 'w120 c')}
+        <span class="muted2">(Amount in Words</span><span class="vb-ln w200 c words">${esc(inWords(b.total_amount) + ' Rupees Only')}</span><span>)</span></div>
+      <div class="vb-note"><div class="u">Note:</div>
+        <div>A. Rate of Remuneration will be as per university rules.</div><div>B. Faculty members are requested to complete all the above entries.</div>
+        <div>C. Rates to be verified as per visiting faculty attendance register and signed by authorized person.</div><div>D. Fill this form for theory/practical classes for every month.</div>
+        <div>E. Faculty should not be paid excess amount of Rs 30,000/- PM from D.A.V.V.</div><div>F. Verified visiting faculty Teaching attendance details should be attached with this bill.</div></div>
+      <div class="vb-title plain">UNDERTAKING</div>
+      <p class="vb-under">I was directed and permitted by the Head to engage the above Classes. For this I have submitted this bill. I therefore, request you to deduct <span class="vb-ln w50 c">${b.tds_percent !== '' && b.tds_percent != null ? esc(b.tds_percent) : '&nbsp;'}</span>% against Income Tax Returns from my payment. Further, I certify that total amount received per month doesn't exceed the maximum permissible limit of remuneration of any amount paid by D.A.V.V. which is Rs. 30,000/- at present.</p>
     </div>
 
-    <div class="ax page2">
-      <div class="ax-uvfin" style="margin:0 0 10px"><div class="cap" style="font-weight:800">UVFIN</div><div class="boxes">${boxes}</div></div>
-      ${header.replace('ANNEXURE -IV', '')}
-      <div class="ax-title">VISITING FACULTY TEACHING ATTENDANCE</div>
-      <table class="ax-table att"><tbody>
-        <tr><td><b>Name:</b> ${esc(fullName(b))}</td><td><b>Designation:</b> Visiting Faculty${b.designation ? ' (' + esc(b.designation) + ')' : ''}</td></tr>
-        <tr><td><b>Month and Year:</b> ${esc(monthName)} ${year}</td><td><b>Session:</b> ${esc(session2)}</td></tr>
+    <div class="vb">
+      <div class="vb-p2">
+        <div class="vb-left">
+          <div class="vb-bank">
+            <div>Pan Card No. ${ln(b.pan, 'w140')}</div><div>A/c No. ${ln(b.account_no, 'w160')}</div>
+            <div>Bank Name ${ln(b.bank_name, 'w150')}</div>
+            <div>IFSC Code ${ln(b.ifsc, 'w140')}</div><div>Aadhaar No. ${ln(b.aadhaar, 'w140')}</div>
+          </div>
+          <div class="vb-recv"><div>Date : ${esc(today)}</div><div>Received Payments of Rs. <u>${rupees(b.total_amount)}</u></div><div>Cheque No. ${ln('', 'w90')}</div></div>
+        </div>
+        <div class="vb-right">
+          <div class="sg">Name &amp; Signature of Visiting Faculty</div><div class="sg">Name &amp; Signature of Batch Mentor</div>
+          <div class="sg">Verified by Coordinator (Name &amp; Signature)</div><div class="sg">Signature Director/Head (Name &amp; Seal)</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="vb">
+      <div class="vb-uvfin top"><span class="cap">UVFIN</span><span class="vb-boxes">${boxes}</span></div>
+      ${head(false)}
+      <div class="vb-title">VISITING FACULTY TEACHING ATTENDANCE</div>
+      <table class="vb-info"><tr><td>Name: ${esc(fullName(b))}</td><td>Designation : Visiting Faculty</td></tr>
+        <tr><td>Month and Year : ${esc(monthName)} ${year}</td><td>Session : ${esc(session2)}</td></tr></table>
+      <table class="vb-table att"><thead><tr><th>Date</th><th>Subject Code</th><th class="l">Subject Name</th><th>Theory /<br>Practice</th><th>Hours</th></tr></thead><tbody>
+        ${b.items.map((it) => `<tr><td>${dmy(it.lecture_date)}</td><td>${esc(it.code)}</td><td class="l">${esc(it.subject_name)}</td><td>${esc(it.type || '')}</td><td>${Number(it.hours)}</td></tr>`).join('')}
       </tbody></table>
-      <table class="ax-table att"><thead><tr><th>Date</th><th>Time</th><th>Subject Code</th><th>Subject Name</th><th>Theory / Practice</th><th>Hours</th></tr></thead><tbody>
-        ${b.items.map((it) => `<tr><td class="c">${dmy(it.lecture_date)}</td><td class="c">${esc(it.start_time ? it.start_time + '–' + it.end_time : '')}</td><td class="c">${esc(it.code)}</td><td>${esc(it.subject_name)}</td><td class="c">${esc(it.type || '')}</td><td class="c">${Number(it.hours)}</td></tr>`).join('')}
-        <tr><td colspan="5" class="r"><b>Total Hours</b></td><td class="c"><b>${totalHrs}</b></td></tr>
-      </tbody></table>
-      <div class="ax-foot four"><div class="sg">Name &amp; Sign. of Visiting Faculty</div><div class="sg">Name &amp; Sign. of Program Incharge</div><div class="sg">Name &amp; Sign. of Batch Mentor</div><div class="sg">Name &amp; Sign. of Director</div></div>
+      <div class="vb-signs3"><span>Name &amp; Sign. of Visiting Faculty</span><span>Name &amp; Sign. of Program Incharge</span><span>Name &amp; Sign. of Batch Mentor</span></div>
+      <div class="vb-signs3 dir"><span>Name &amp; Sign. of Director</span></div>
     </div>`;
 }
 

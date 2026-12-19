@@ -274,55 +274,68 @@ td.num, th.num { text-align: right; }
 .declare input { width: 18px; height: 18px; margin-top: 2px; flex: 0 0 18px; accent-color: var(--o7); }
 input:disabled { background: var(--o1); color: var(--o9); font-weight: 700; }
 
-/* ===== Annexure-IV bill (print) ===== */
-.ax-warn { max-width: 820px; margin: 0 auto 12px; background: #fee2e2; color: var(--err); border: 1px solid #fecaca; padding: 10px 14px; border-radius: 12px; font-weight: 700; }
-.doc .ax { font-family: "Times New Roman", Times, serif; font-size: 13.5px; color: #000; line-height: 1.55; }
-.doc .ax + .ax { margin-top: 40px; padding-top: 30px; border-top: 2px dashed #ccc; }
-.ax-head { display: flex; align-items: center; gap: 14px; }
+/* ===== Annexure-IV bill: same layout as the original system's PDF ===== */
+@font-face { font-family: "VBRoboto"; src: url("assets/fonts/roboto-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "VBRoboto"; src: url("assets/fonts/roboto-latin-500-normal.woff2") format("woff2"); font-weight: 500 700; font-display: swap; }
 .ax-logo { width: 66px; height: 62px; object-fit: contain; }
-.ax-titles { flex: 1; text-align: center; }
-.ax-annex { text-align: right; font-weight: 700; }
-.ax-uni { font-weight: 700; font-size: 17px; }
-.ax-dept { margin-top: 2px; font-weight: 700; }
-.ax-row { margin: 7px 0; }
-.ax-billno { float: right; font-size: 12px; color: #555; }
-.ax-title { text-align: center; font-weight: 700; text-decoration: underline; font-size: 15px; margin: 10px 0; }
-.ax .fillv { display: inline-block; border-bottom: 1px dotted #000; padding: 0 6px; font-weight: 600; }
-.ax .blank { display: inline-block; border-bottom: 1px dotted #000; height: 1em; }
-.ax-uvfin { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 8px 0 10px; }
-.ax-uvfin .boxes { display: flex; }
-.ax-uvfin .box { width: 26px; height: 28px; border: 1px solid #000; margin-left: -1px; display: grid; place-items: center; font-weight: 700; }
-.ax-uvfin .cap { font-size: 12.5px; }
-.doc .ax-table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12.5px; }
-.doc .ax-table th, .doc .ax-table td { border: 1px solid #000; padding: 5px 6px; text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #000; font-weight: normal; }
-.doc .ax-table th { font-weight: 700; text-align: center; }
-.ax-table td.c { text-align: center; } .ax-table td.r { text-align: right; white-space: nowrap; }
-.ax-table td.dates { font-size: 11.5px; }
-.ax-table tr.emptyrow td { height: 24px; }
-.ax-small { font-size: 12px; }
-.ax-notes ol { margin: 2px 0 0 22px; } .ax-notes li { margin: 1px 0; }
-.ax-under p { text-align: justify; }
-.ax-bottom { display: flex; gap: 20px; align-items: flex-end; margin-top: 10px; }
-.ax-bank { border: 1px solid #000; padding: 8px 12px; flex: 0 0 52%; }
-.ax-bank > div { margin: 3px 0; }
-.ax-signs { flex: 1; display: flex; flex-direction: column; gap: 36px; }
-.ax .sg { border-top: 1px solid #000; padding-top: 4px; text-align: center; font-size: 12.5px; margin-top: 30px; }
-.ax-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 30px; margin-top: 18px; }
-.ax-foot .sg { flex: 0 0 40%; }
-.ax-foot.three .sg { flex: 1; }
+.ax-warn { max-width: 820px; margin: 0 auto 12px; background: #fee2e2; color: var(--err); border: 1px solid #fecaca; padding: 10px 14px; border-radius: 12px; font-weight: 700; }
+.doc .vb { font-family: "VBRoboto", Roboto, Arial, Helvetica, sans-serif; font-size: 13px; color: #000; line-height: 1.3; }
+.doc .vb + .vb { margin-top: 40px; padding-top: 30px; border-top: 2px dashed #ccc; }
+.vb-head { position: relative; text-align: center; margin-bottom: 14px; }
+.vb-logo { position: absolute; left: 0; top: 4px; width: 66px; height: 66px; object-fit: contain; }
+.vb-titles { display: inline-block; font-size: 14px; line-height: 1.5; }
+.vb-annex { text-decoration: underline; font-size: 14px; }
+.vb-uni { font-size: 18px; margin: 2px 0 4px; }
+.vb-dept { border-bottom: 1px solid #000; padding: 0 20px 1px; }
+.vb-row { display: flex; align-items: baseline; gap: 8px; margin: 8px 0; }
+.vb-row.sp { justify-content: space-between; }
+.vb-row.end { align-items: flex-end; }
+.vb-row .lbl { min-width: 84px; }
+.vb-row .gap { margin-left: 18px; white-space: nowrap; }
+.vb-row .two { line-height: 1.25; }
+.vb .vb-ln { display: inline-block; border-bottom: 1px solid #000; padding: 0 10px 1px; min-height: 1.3em; vertical-align: bottom; }
+.vb .vb-ln.grow { flex: 1; } .vb .vb-ln.c { text-align: center; }
+.vb .w50 { min-width: 50px; } .vb .w70 { min-width: 70px; } .vb .w80 { min-width: 80px; } .vb .w90 { min-width: 90px; } .vb .w100 { min-width: 100px; }
+.vb .w120 { min-width: 120px; } .vb .w125 { min-width: 125px; } .vb .w140 { min-width: 140px; } .vb .w150 { min-width: 150px; } .vb .w160 { min-width: 160px; }
+.vb .w200 { width: 200px; } .vb .w340 { width: 340px; flex: 0 0 auto; }
+.vb-title { text-align: center; text-decoration: underline; font-size: 14.5px; margin: 10px 0; }
+.vb-title.plain { margin: 18px 0 6px; font-size: 15px; }
+.vb-uvfin { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 8px 0 14px; }
+.vb-uvfin.top { margin: 0 0 14px; }
+.vb-boxes { display: inline-flex; }
+.vb-boxes span { width: 30px; height: 28px; border: 1px solid #000; margin-left: -1px; display: grid; place-items: center; font-size: 13px; }
+.doc .vb-table { width: 100%; border-collapse: collapse; margin: 10px 0 8px; border: 1.5px solid #000; }
+.doc .vb-table th, .doc .vb-table td { border: 1px solid #000; padding: 6px 6px; text-align: center; vertical-align: middle; font-size: 12px; font-weight: 400; color: #000; text-transform: none; letter-spacing: 0; background: #fff; border-radius: 0; line-height: 1.35; }
+.doc .vb-table td.dates { font-size: 10.5px; color: #2f3e5c; line-height: 1.22; padding: 2px 6px; }
+.doc .vb-table .l { text-align: left; }
+.doc .vb-table td.vb-none { color: #666; padding: 14px; }
+.vb-small { font-size: 11.5px; }
+.vb-tot { margin-top: 18px; white-space: nowrap; } .vb-tot .words { white-space: normal; } .vb-tot .big { font-size: 14.5px; } .vb-tot .lbl { min-width: 0; }
+.vb-tot .words { line-height: 1.35; font-size: 14px; padding-bottom: 2px; }
+.vb-tot .muted2 { color: #333; margin-left: 14px; font-size: 14px; }
+.vb-note { margin-top: 16px; font-size: 13px; }
+.vb-note .u { text-decoration: underline; font-size: 14.5px; margin-bottom: 6px; }
+.vb-note > div:not(.u) { margin: 0 0 6px 12px; }
+.vb-under { text-align: justify; line-height: 1.75; margin: 0; }
+.vb-p2 { display: flex; justify-content: space-between; gap: 30px; }
+.vb-left { flex: 0 0 47%; }
+.vb-bank { border: 1.5px solid #000; padding: 10px 14px; line-height: 1.9; }
+.vb-recv { text-align: center; margin-top: 22px; line-height: 2.2; }
+.vb-right { flex: 0 0 42%; display: flex; flex-direction: column; gap: 30px; padding-top: 6px; }
+.vb-right .sg { border-top: 1px dashed #000; padding-top: 6px; text-align: center; font-size: 11.5px; }
+.doc .vb-info { width: 100%; border-collapse: collapse; margin: 6px 0 0; }
+.doc .vb-info td { border: 1px solid #000; padding: 6px 8px; font-size: 12px; text-align: left; width: 58%; background: #fff; border-radius: 0; color: #000; }
+.doc .vb-info td + td { width: 42%; }
+.doc .vb-table.att { margin-top: 0; border-top: 0; }
+.doc .vb-table.att td { font-size: 10.5px; padding: 1px 6px; }
+.doc .vb-table.att th { font-size: 11.5px; padding: 6px; }
+.vb-signs3 { display: flex; justify-content: space-between; font-size: 11.5px; margin-top: 36px; padding: 0 6px; }
+.vb-signs3.dir { justify-content: flex-end; margin-top: 46px; }
 @media print {
-  .doc .ax + .ax { page-break-before: always; border-top: 0; margin-top: 0; padding-top: 0; }
+  .doc .vb + .vb { page-break-before: always; break-before: page; border-top: 0; margin-top: 0; padding-top: 0; }
   .ax-warn { display: none; }
-  @page { size: A4; margin: 10mm 12mm; }
-  .doc .ax { font-size: 12px; line-height: 1.38; }
-  .ax-row { margin: 4px 0; } .ax-title { margin: 6px 0; font-size: 14px; }
-  .ax-uvfin { margin: 4px 0 6px; } .ax-uvfin .box { width: 22px; height: 23px; }
-  .doc .ax-table { margin: 5px 0; } .doc .ax-table th, .doc .ax-table td { padding: 3px 5px; font-size: 11.5px; }
-  .ax-table tr.emptyrow td { height: 18px; }
-  .ax-notes li { margin: 0; } .ax-under p { margin: 2px 0; }
-  .ax-bottom { margin-top: 6px; } .ax-bank > div { margin: 1px 0; }
-  .ax-signs { gap: 16px; } .ax .sg { margin-top: 16px; }
-  .ax-foot { margin-top: 8px; }
+  @page { size: A4; margin: 14mm 15mm; }
+  .doc .vb-table tr { break-inside: avoid; }
 }
 
 /* ===== v9: Program Incharge features ===== */
