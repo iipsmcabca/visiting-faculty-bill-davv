@@ -496,6 +496,55 @@ function billPayload(f, extra) {
   out.items.sort((p, q) => (p.lecture_date + p.start_time).localeCompare(q.lecture_date + q.start_time));
   return out;
 }
+// Sample faculty data shown when the main administrator switches to the Faculty view.
+// Built in memory only – nothing is written to the sheet and nobody else sees it.
+function demoFaculty(D) {
+const user = { id: 0, name: 'Demo Faculty', salutation: 'Dr.', email: 'demo.faculty@example.com', role: 'faculty', status: 'approved', kind: '',
+phone: '9876543210', address: 'Sample address, Indore', qualification: 'Ph.D. (Computer Science)', designation: 'Visiting Faculty (sample)',
+organization: '', specialization: '', experience_years: '', uvfin: 'DEMO0001', pan: 'ABCPD1234D', aadhaar: 'XXXXXXXX1234',
+bank_name: 'Sample Bank', account_no: 'XXXXXXXX1234', ifsc: 'SMPL0001234', tds_percent: '' };
+const ses = currentSession();
+const appts = [
+{ id: -1, faculty_id: 0, subject_id: -1, session: ses, status: 'accepted', section: 'A', type: 'Theory', rate_per_hour: 800, code: 'IC-501D', subject_name: 'Programming with Python', program: 'MCA', semester: '5' },
+{ id: -2, faculty_id: 0, subject_id: -2, session: ses, status: 'accepted', section: 'B', type: 'Practical', rate_per_hour: 400, code: 'IC-110C', subject_name: 'PC Software Lab', program: 'MCA', semester: '1' },
+].map((a) => Object.assign(a, { dept: D, faculty_name: user.name, faculty_email: user.email, faculty_uvfin: user.uvfin, letter_no: D + '/VF/' + ses + '/DEMO', created_at: now(), lectures_logged: 0 }));
+const t = new Date(today() + 'T00:00:00Z');
+const day = (back) => { const d = new Date(t.getTime() - back * 864e5); return d.toISOString().slice(0, 10); };
+const prev = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+// [date, appointment, start, end, status, topic]
+const plan = [[prev + '-03', 0, '10:00', '12:00', 'verified', 'Python basics'], [prev + '-05', 1, '14:00', '16:00', 'verified', 'Lab: MS Word'],
+[prev + '-10', 0, '10:00', '12:00', 'verified', 'Functions'], [prev + '-12', 1, '14:00', '16:00', 'verified', 'Lab: MS Excel'],
+[prev + '-17', 0, '10:00', '12:00', 'verified', 'Lists and tuples'], [prev + '-24', 0, '10:00', '11:00', 'verified', 'Revision'],
+[day(9), 0, '10:00', '12:00', 'verified', 'File handling'], [day(6), 1, '14:00', '16:00', 'verified', 'Lab: PowerPoint'],
+[day(2), 0, '10:00', '12:00', 'submitted', 'Exceptions']];
+const lecs = plan.filter((x) => x[0] <= today()).map((x, i) => { const a = appts[x[1]], h = (toMin(x[3]) - toMin(x[2])) / 60;
+a.lectures_logged++;
+return { id: -(i + 1), appointment_id: a.id, lecture_date: x[0], hours: h, topic: x[5], status: x[4], remarks: '', start_time: x[2], end_time: x[3], created_at: now(),
+code: a.code, subject_name: a.subject_name, program: a.program, semester: a.semester, section: a.section, session: a.session, faculty_name: user.name, faculty_id: 0,
+rate_per_hour: a.rate_per_hour, rate_per_lecture: '', type: a.type, amount: h * a.rate_per_hour, billed: false, dept: D }; });
+return { user, appts, lecs };
+}
+function demoFacultyView(path, query, D) {
+const demo = demoFaculty(D), me = demo.user;
+if (path === '/profile') return me;
+if (path === '/my/departments') return { current: D, departments: [{ dept: D, status: 'approved', pi: false, programs: [] }] };
+if (path === '/my/appointments') return demo.appts;
+if (path === '/my/lectures') return demo.lecs.slice().sort(desc('lecture_date'));
+if (path === '/my/bills') return [];
+if (path === '/my/stats') return { profile_missing: [], active_subjects: 2, pending_offers: 0, lectures: demo.lecs.length,
+hours_this_month: demo.lecs.filter((l) => l.lecture_date.slice(0, 7) === today().slice(0, 7)).reduce((x, l) => x + l.hours, 0), uvfin: me.uvfin, kind: '', paid: 0 };
+if (path === '/my/bill-preview') {
+const month = String(query.month || '');
+if (!monthOk(month)) fail('Choose a month');
+const all = demo.lecs.filter((l) => l.lecture_date.slice(0, 7) === month);
+const capped = capToLimit(all.filter((l) => l.status === 'verified'));
+const items = capped.kept.map((l) => billItem(l, l.amount));
+return billPayload(me, { id: null, generated: false, dept: D, month, session: sessionOf(month + '-01'), status: 'preview',
+total_amount: items.reduce((x, i) => x + Number(i.amount), 0), total_hours: items.reduce((x, i) => x + Number(i.hours || 0), 0),
+total_lectures: items.length, items, waiting: all.filter((l) => l.status === 'submitted').length, excluded: capped.left.length, profile_missing: [] });
+}
+fail('Not found', 404);
+}
 function profileMissing(u) { if (isStaff(u)) return []; return Object.keys(REQUIRED_ON_BILL).filter((k) => !String(u[k] || '').trim()).map((k) => REQUIRED_ON_BILL[k]); }
 
 // Records one class. Faculty entries wait for verification; entries made by the office are verified at once.
@@ -691,6 +740,7 @@ function route(method, path, b, query, token, dept, asRole) {
   if (path.startsWith('/my/') || path === '/profile') {
     if (me.role !== 'faculty' && viewAs !== 'faculty') fail('Not allowed', 403);
     if (viewAs === 'faculty' && method !== 'GET') fail('You are viewing the Faculty interface as the main administrator. Switch back to Admin to make changes.', 403);
+    if (viewAs === 'faculty') return demoFacultyView(path, query, D); // sample data, read only
     const myAppts = () => rows('Appointments').filter((a) => a.faculty_id === me.id && apptView(a).dept === D);
     if (path === '/my/departments') return { current: D, departments: memberships(me.id) };
     if (path === '/my/join' && method === 'POST') {

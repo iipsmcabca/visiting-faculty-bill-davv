@@ -587,9 +587,11 @@ async function staffDashboard() {
 F.dashboard = async () => {
   if (isStaffAcct()) return staffDashboard();
   const c = shell('dashboard');
-  const appts = (await api('/my/appointments')).filter((x) => x.status === 'accepted' || x.status === 'offered');
+  const demo = !!session.user.super; // main administrator in the Faculty view: sample data from the server
+  const [list, who] = await Promise.all([api('/my/appointments'), demo ? api('/profile') : session.user]);
+  const appts = list.filter((x) => x.status === 'accepted' || x.status === 'offered');
   const ses = sessionOf(new Date().toLocaleDateString('en-CA'));
-  c.innerHTML = `<div class="page-head"><div><h2>${esc(fullName(session.user))}</h2><p class="muted">${esc(monthLabel(thisMonth()))} · Session ${esc(ses)}</p></div></div>
+  c.innerHTML = `<div class="page-head"><div><h2>${esc(fullName(who))}</h2><p class="muted">${esc(monthLabel(thisMonth()))} · Session ${esc(ses)}${demo ? ' · <span class="badge pending">Sample data – view only</span>' : ''}</p></div></div>
     <div class="panel"><div class="page-head" style="margin:0 0 10px"><h3 style="margin:0">My Allocated Subjects</h3><span class="badge completed">Session ${esc(ses)}</span></div>
     ${table(['Course', 'Sem', 'Sec', 'Subject', 'Type', '#Rate'], appts.map((x) => `<tr><td><b>${esc(x.program)}</b></td><td>${esc(x.semester || '')}</td><td>${esc(x.section || '')}</td>
       <td><b class="code">${esc(x.code)}</b><br>${esc(x.subject_name)}</td><td><span class="badge ${x.type === 'Practical' ? 'pending' : 'completed'}">${esc(x.type)}</span></td>
