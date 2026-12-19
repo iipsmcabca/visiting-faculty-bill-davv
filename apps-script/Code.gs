@@ -144,7 +144,7 @@ function doPost(e) {
     if (write) lock.waitLock(20000);
     CACHE = {};
     ensureSchema();
-    const out = route(req.method || 'GET', req.path || '', req.body || {}, req.query || {}, req.token, String(req.dept || '').toUpperCase());
+    const out = route(req.method || 'GET', req.path || '', req.body || {}, req.query || {}, req.token, String(req.dept || '').toUpperCase(), String(req.as || ''));
     return json(out);
   } catch (err) {
     if (err && err.http) return json(Object.assign({ error: err.message, status: err.http }, err.extra || {}));
@@ -547,7 +547,7 @@ function generateBill(f, month, D, actor) {
   return { ok: true, id: bill.id, total_lectures: lecs.length, total_hours: hours, total_amount: total, waiting, excluded, over_limit: total > MONTH_LIMIT };
 }
 
-function route(method, path, b, query, token, dept) {
+function route(method, path, b, query, token, dept, asRole) {
   const m = (re) => path.match(re);
   let x;
   const validDept = DEPTS.indexOf(dept) >= 0;
@@ -653,6 +653,8 @@ function route(method, path, b, query, token, dept) {
   if (me.must_change === 'TRUE' && path !== '/me' && path !== '/me/password') fail('Please change your temporary password first.', 428);
   if (!D) fail('Select a department first');
   const inD = (v) => v === D;
+  // The main administrator can switch role to see the Faculty or Program Incharge interface
+  const viewAs = sup ? (asRole === 'faculty' || asRole === 'pi' ? asRole : '') : '';
   if (path === '/me') return withPi(me, D);
   if (method === 'POST' && path === '/me/password') {
     if (!checkPw(me, b.current || '')) fail('Current password is wrong');
@@ -686,7 +688,8 @@ function route(method, path, b, query, token, dept) {
 
   // ---- faculty ----
   if (path.startsWith('/my/') || path === '/profile') {
-    if (me.role !== 'faculty') fail('Not allowed', 403);
+    if (me.role !== 'faculty' && viewAs !== 'faculty') fail('Not allowed', 403);
+    if (viewAs === 'faculty' && method !== 'GET') fail('You are viewing the Faculty interface as the main administrator. Switch back to Admin to make changes.', 403);
     const myAppts = () => rows('Appointments').filter((a) => a.faculty_id === me.id && apptView(a).dept === D);
     if (path === '/my/departments') return { current: D, departments: memberships(me.id) };
     if (path === '/my/join' && method === 'POST') {
@@ -766,7 +769,7 @@ function route(method, path, b, query, token, dept) {
 
   // ---- admin ----
   if (path.startsWith('/admin/')) {
-    const piA = me.role === 'admin' ? null : piAccess(me, D);
+    const piA = viewAs === 'pi' ? { programs: [] } : me.role === 'admin' ? null : piAccess(me, D);
     if (me.role !== 'admin' && !piA) fail('Not allowed', 403);
     const isPI = !!piA;
     // who the programme scope applies to: a Program Incharge acts with their own programmes

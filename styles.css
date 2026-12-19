@@ -439,3 +439,6 @@ ul.plain { margin: 0 0 8px 18px; font-size: 13.5px; line-height: 1.7; }
 .pager button[disabled] { opacity: .45; cursor: default; }
 .badge.preview { background: #fff1e6; color: #c2410c; }
 @media print { .side-user { display: none !important; } }
+/* main administrator: switch role */
+.view-as { width: auto; height: 30px; padding: 2px 8px; margin: 0 4px; font-size: 13px; border-radius: 6px; }
+@media print { .view-as { display: none; } }

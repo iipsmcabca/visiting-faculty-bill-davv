@@ -57,8 +57,10 @@ function pwProblem(pw, email) {
   if (local.length >= 4 && pw.toLowerCase().includes(local)) return 'Password must not contain your e-mail name';
   return '';
 }
-const isStaff = () => !!session && (session.user.role === 'admin' || session.user.role === 'pi');
-const isPI = () => !!session && (session.user.role === 'pi' || (session.user.role === 'faculty' && !!session.user.pi));
+// The main administrator can switch role to see the Admin, Faculty or Program Incharge interface
+const role = () => (session && session.user.super && ['faculty', 'pi'].includes(session.user.view_as) ? session.user.view_as : session ? session.user.role : '');
+const isStaff = () => !!session && (role() === 'admin' || role() === 'pi');
+const isPI = () => !!session && (role() === 'pi' || (role() === 'faculty' && !!session.user.pi));
 const home = () => (session.user.must_change ? (isStaff() ? '#/a/password' : '#/f/password') : isStaff() ? '#/a/dashboard' : '#/f/dashboard');
 
 function toast(msg, err = false) {
@@ -93,7 +95,7 @@ async function api(path, opts = {}) {
     const res = await fetch(API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // simple request: no CORS preflight for Apps Script
-      body: JSON.stringify({ method: opts.method || 'GET', path: p, query, body: opts.body || {}, token: session ? session.token : null, dept: DEPT }),
+      body: JSON.stringify({ method: opts.method || 'GET', path: p, query, body: opts.body || {}, token: session ? session.token : null, dept: DEPT, as: session && session.user.super ? role() : '' }),
     });
     data = await res.json();
   } catch (e) { throw new Error('Could not reach the server. Check your connection and try again.'); }
@@ -111,9 +113,12 @@ $('#contactBtn').onclick = (e) => { e.stopPropagation(); $('#contactMenu').class
 document.addEventListener('click', () => $('#contactMenu').classList.remove('open'));
 function renderUserbox() {
   const chip = DEPT ? `<a class="dept-chip" href="#/" title="Change department">${esc(DEPT)} ⇄</a>` : '';
-  $('#userbox').innerHTML = chip + (session
+  const sw = session && session.user.super && !session.user.must_change
+    ? ` <select id="viewAs" class="view-as" title="Switch role">${[['admin', 'Admin'], ['faculty', 'Faculty'], ['pi', 'Program Incharge']].map(([v, l]) => `<option value="${v}" ${role() === v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : '';
+  $('#userbox').innerHTML = chip + sw + (session
     ? ` <span class="muted">${esc(session.user.name)}</span> &nbsp;<button class="link-btn" id="logout">Sign out</button>` : '');
   if (session) $('#logout').onclick = () => { setSession(null); location.hash = '#/login'; };
+  if ($('#viewAs')) $('#viewAs').onchange = (e) => { setSession({ ...session, user: { ...session.user, view_as: e.target.value } }); go(home()); };
 }
 renderUserbox();
 
@@ -190,7 +195,7 @@ function selectDept() {
 // Navigate, and redraw even if the address is unchanged (e.g. switching department on the same page)
 function go(h) { if (location.hash === h) route(); else location.hash = h; }
 async function switchDept(code) {
-  if (session && session.user.role === 'faculty') {
+  if (session && role() === 'faculty' && !session.user.super) {
     let info;
     try { info = await api('/my/departments'); } catch (e) { return toast(e.message, true); }
     const mb = info.departments.find((x) => x.dept === code);
@@ -418,26 +423,26 @@ const initials = (n) => String(n || '').replace(/^(dr|prof|mr|mrs|ms|ca)\.?\s+/i
 // Profile panel (opens from the name at the bottom of the menu)
 async function profilePanel() {
   const u = session.user, row = (l, v) => `<div><span class="muted">${l}</span><b>${v || '—'}</b></div>`;
-  const fac = u.role === 'faculty' && !isStaffAcct();
+  const fac = role() === 'faculty' && !isStaffAcct();
   let p = { name: u.name, email: u.email };
-  if (u.role === 'faculty') p = await run(() => api('/profile'));
-  const role = u.super ? 'Super Admin' : u.role === 'admin' ? 'Department Admin · ' + DEPT : isPI() ? 'Program Incharge · ' + DEPT : isStaffAcct() ? 'Staff' : 'Visiting Faculty · ' + DEPT;
+  if (role() === 'faculty') p = await run(() => api('/profile'));
+  const rl = u.super && role() === 'admin' ? 'Super Admin' : role() === 'admin' ? 'Department Admin · ' + DEPT : isPI() ? 'Program Incharge · ' + DEPT : isStaffAcct() ? 'Staff' : 'Visiting Faculty · ' + DEPT;
   const dlg = sheet('My Profile', `
-    <div class="prof-top"><div class="prof-id"><span class="av big">${esc(initials(p.name))}</span><div><span class="muted">${esc(role)}</span><h3>${esc(fullName(p))}</h3></div></div></div>
+    <div class="prof-top"><div class="prof-id"><span class="av big">${esc(initials(p.name))}</span><div><span class="muted">${esc(rl)}</span><h3>${esc(fullName(p))}</h3></div></div></div>
     <h4>Personal details</h4><div class="kv">${row('E-mail', esc(p.email))}${row('Mobile', esc(p.phone))}${row('Designation', esc(p.designation))}${fac ? row('Address', esc(p.address)) : row('Organization', esc(p.organization))}</div>
     ${fac ? `<h4>Academic &amp; ID</h4><div class="kv">${row('Qualification', esc(p.qualification))}${row('UVFIN', esc(p.uvfin))}${row('PAN', esc(p.pan))}${row('Aadhaar', esc(String(p.aadhaar || '').replace(/(\d{4})(?=\d)/g, '$1 ')))}</div>
     <h4>Bank</h4><div class="kv">${row('Bank', esc(p.bank_name))}${row('Account No.', esc(p.account_no))}${row('IFSC', esc(p.ifsc))}${row('TDS %', esc(p.tds_percent))}</div>` : ''}
-    <div class="sheet-actions">${fac ? '<a class="btn sm" href="#/f/profile">Edit Profile</a>' : ''}<a class="btn sm ghost" href="#/${u.role === 'faculty' ? 'f' : 'a'}/password">Change Password</a></div>`, true);
+    <div class="sheet-actions">${fac ? '<a class="btn sm" href="#/f/profile">Edit Profile</a>' : ''}<a class="btn sm ghost" href="#/${role() === 'faculty' ? 'f' : 'a'}/password">Change Password</a></div>`, true);
   $$('.sheet-actions a', dlg).forEach((a) => (a.onclick = () => closeModal()));
 }
 function shell(active, inner) {
-  const role = session.user.role, p = role === 'faculty' ? 'f' : 'a';
-  let menu = session.user.must_change ? [['password', 'Change Password']] : MENUS[isStaffAcct() ? 'staff' : role].concat(session.user.super ? [['admins', 'Department Admins']] : []);
+  const rl = role(), p = rl === 'faculty' ? 'f' : 'a';
+  let menu = session.user.must_change ? [['password', 'Change Password']] : MENUS[isStaffAcct() ? 'staff' : rl].concat(session.user.super && rl === 'admin' ? [['admins', 'Department Admins']] : []);
   menu = menu.map(([k, l]) => [k, l, p]);
   // a registered user who was given the Program Incharge role in this department gets the PI pages too
-  const facPI = role === 'faculty' && isPI() && !session.user.must_change;
+  const facPI = rl === 'faculty' && isPI() && !session.user.must_change;
   if (facPI) menu = menu.concat([['-', 'Program Incharge'], ['dashboard', 'PI Dashboard', 'a'], ['appointments', 'Allot Subjects', 'a'], ['subjects', 'Programme Subjects', 'a']]);
-  const label = (session.user.super ? 'Super Admin' : role === 'admin' ? 'Department Admin' : role === 'pi' || facPI ? 'Program Incharge' : isStaffAcct() ? 'Staff' : 'Visiting Faculty') + ' · ' + DEPT;
+  const label = (session.user.super && rl === 'admin' ? 'Super Admin' : rl === 'admin' ? 'Department Admin' : rl === 'pi' || facPI ? 'Program Incharge' : isStaffAcct() ? 'Staff' : 'Visiting Faculty') + ' · ' + DEPT;
   const here = location.hash.replace(/^#\/?/, '').split('/').slice(0, 2).join('/');
   app.innerHTML = `<div class="shell"><aside class="side"><div class="role">${esc(label)}</div>
     ${menu.map(([k, l, pp]) => k === '-' ? `<div class="role side-sep">${esc(l)}</div>` : `<a href="#/${pp}/${k}" class="${pp + '/' + k === here || (!here.includes('/') && k === active) ? 'active' : ''}">${l}</a>`).join('')}
@@ -1325,10 +1330,10 @@ async function route() {
     if (session.user.must_change && p1 !== 'password') { location.hash = home(); return; }
     if (p0 === 'bill') return await billView(p1);
     if (p0 === 'letter') return await letterView(p1);
-    if (p0 === 'a' && session.user.role === 'admin' && A[p1]) return await A[p1]();
+    if (p0 === 'a' && role() === 'admin' && A[p1]) return await A[p1]();
     if (p0 === 'a' && isPI() && PI_PAGES.includes(p1) && A[p1]) return await A[p1]();
     if (p0 === 'f' && isStaffAcct() && !['dashboard', 'password'].includes(p1)) { location.hash = '#/f/dashboard'; return; }
-    if (p0 === 'f' && session.user.role === 'faculty' && F[p1]) return await F[p1]();
+    if (p0 === 'f' && role() === 'faculty' && F[p1]) return await F[p1]();
     location.hash = home();
   } catch (e) {
     const c = $('#c'); if (c) c.innerHTML = `<div class="empty">${esc(e.message)}</div>`; else toast(e.message, true);
