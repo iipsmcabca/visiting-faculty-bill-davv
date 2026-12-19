@@ -51,6 +51,8 @@ Sign in as the admin and use **Change Password** in the menu. Then set `ADMIN_PA
 - Admins can still reset any faculty password by hand (**Faculty → Reset password**), and the super admin can reset department admins' passwords (**Department Admins**).
 
 ## Updating the backend
+Open **https://iipsmcabca.github.io/visiting-faculty-bill-davv/tools/copy-backend.html**, click *Copy code*, paste it over everything in `Code.gs` (Ctrl+A, Ctrl+V), Save, then Deploy → Manage deployments → Edit → **New version**.
+
 After you edit `Code.gs`, click **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**. This keeps the URL the same.
 
 ## Departments

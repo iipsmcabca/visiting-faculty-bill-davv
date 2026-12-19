@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'">
+<meta name="robots" content="noindex">
+<title>Copy backend code – Visiting Faculty Management</title>
+<style>
+  body { font-family: "Segoe UI", Arial, sans-serif; margin: 0; background: #fff7ed; color: #431407; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 22px; color: #9a3412; margin: 0 0 6px; }
+  ol { line-height: 1.7; }
+  button { background: linear-gradient(135deg, #f97316, #ea580c); color: #fff; border: 0; border-radius: 12px; padding: 12px 22px; font: inherit; font-weight: 700; cursor: pointer; }
+  #status { margin-left: 12px; font-weight: 700; }
+  textarea { width: 100%; height: 55vh; margin-top: 14px; font: 12px/1.4 Consolas, monospace; border: 1px solid #fed7aa; border-radius: 12px; padding: 10px; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Backend code (Code.gs)</h1>
+  <ol>
+    <li>Click <b>Copy code</b>.</li>
+    <li>In the Apps Script editor open <b>Code.gs</b>, press <b>Ctrl+A</b>, then <b>Ctrl+V</b>, then <b>Save</b>.</li>
+    <li>Deploy → Manage deployments → ✏️ Edit → Version: <b>New version</b> → Deploy.</li>
+  </ol>
+  <button id="copy" disabled>Copy code</button><span id="status">Loading…</span>
+  <textarea id="code" readonly spellcheck="false" aria-label="Backend code"></textarea>
+</main>
+<script src="copy-backend.js"></script>
+</body>
+</html>
