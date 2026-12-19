@@ -669,8 +669,9 @@ function route(method, path, b, query, token, dept, asRole) {
     const bill = byId('Bills', x[1]);
     if (!bill) fail('Bill not found', 404);
     const f = byId('Users', bill.faculty_id);
-    if (me.role !== 'admin' && bill.faculty_id !== me.id) fail('Not allowed', 403);
-    if (me.role === 'admin' && !inD(billDept(bill))) fail('Not allowed', 403);
+    const office = me.role === 'admin' || !!piAccess(me, D); // department admin or Program Incharge
+    if (!office && bill.faculty_id !== me.id) fail('Not allowed', 403);
+    if (office && bill.faculty_id !== me.id && !inD(billDept(bill))) fail('Not allowed', 403);
     const items = rows('BillItems').filter((i) => i.bill_id === bill.id).map((i) => billItem(lectureView(byId('Lectures', i.lecture_id)), i.amount));
     return billPayload(f, Object.assign(clean(bill), { dept: billDept(bill), items }));
   }
@@ -774,12 +775,12 @@ function route(method, path, b, query, token, dept, asRole) {
     const isPI = !!piA;
     // who the programme scope applies to: a Program Incharge acts with their own programmes
     const scope = isPI ? { role: 'pi', programs: piA.programs.join(', ') } : me;
-    // A Program Incharge may only see faculty/subjects and allot subjects of their own programmes
-    if (isPI && !(
-      (method === 'GET' && ['/admin/stats', '/admin/faculty', '/admin/subjects', '/admin/appointments'].indexOf(path) >= 0) ||
-      (method === 'POST' && path === '/admin/appointments') ||
-      (method === 'PATCH' && /^\/admin\/appointments\/\d+$/.test(path))
-    )) fail('A Program Incharge can only allot subjects. Ask the department administrator for anything else.', 403);
+    // A Program Incharge has the same pages as the department admin (as in the original system):
+    // Faculty Management, Subject Allocation (own programmes), Attendance Records, Bill Generation, Monthly Summary.
+    // Not: department admins, Program Incharge roles, the subject catalogue, editing faculty details or resetting passwords.
+    if (isPI && (/^\/admin\/(admins|pis)(\/|$)/.test(path) || (/^\/admin\/subjects/.test(path) && method !== 'GET') ||
+      /^\/admin\/faculty\/\d+\/(reset-password|profile)$/.test(path)))
+      fail('Only the department administrator can do this.', 403);
     // faculty of this department = users with a membership row for D (status comes from the membership)
     const faculty = () => rows('Memberships').filter((mb) => inD(mb.dept)).map((mb) => {
       const u = byId('Users', mb.user_id);
@@ -906,10 +907,6 @@ function route(method, path, b, query, token, dept, asRole) {
         session: currentSession(),
       };
     }
-    if (path === '/admin/faculty' && method === 'GET' && isPI) {
-      return faculty().filter((u) => u.status === 'approved' && isActive(u) && !isStaff(u)).sort((p, q) => String(p.name).localeCompare(String(q.name)))
-        .map((u) => ({ id: u.id, name: u.name, email: u.email, uvfin: u.uvfin || '', qualification: u.qualification || '', designation: u.designation || '', status: 'approved', active: true }));
-    }
     if (path === '/admin/faculty' && method === 'GET') {
       const q = String(query.q || '').toLowerCase().trim();
       const st = query.status || 'all';
@@ -946,7 +943,7 @@ function route(method, path, b, query, token, dept, asRole) {
     if ((x = m(/^\/admin\/faculty\/(\d+)\/active$/)) && method === 'PATCH') {
       const u = deptFac(x[1]);
       const on = b.active === true || b.active === 'true';
-      update('Memberships', u._mb, { active: on ? 'TRUE' : 'FALSE', active_by: me.name + ' (' + (sup ? 'Super Admin' : 'Department Admin') + ')', active_at: now() });
+      update('Memberships', u._mb, { active: on ? 'TRUE' : 'FALSE', active_by: me.name + ' (' + (isPI ? 'Program Incharge' : sup ? 'Super Admin' : 'Department Admin') + ')', active_at: now() });
       audit(me, on ? 'faculty_enabled' : 'faculty_disabled', u.email + ' in ' + D);
       return { ok: true };
     }
@@ -1019,7 +1016,7 @@ function route(method, path, b, query, token, dept, asRole) {
     };
     if (path === '/admin/appointments' && method === 'GET') return deptAppts().filter((a) => inScope(scope, a.program)).sort(desc('created_at')).map(clean);
     if (path === '/admin/appointments' && method === 'POST') {
-      if (!b.faculty_id || !b.subject_id) fail('Choose the faculty member and subject');
+      if (!b.faculty_id || (!b.subject_id && !b.new_code)) fail('Choose the faculty member and subject');
       const session = String(b.session || currentSession());
       if (!sessionOk(session)) fail('Session must look like 2026-27');
       const fx = allocFields();
@@ -1027,6 +1024,20 @@ function route(method, path, b, query, token, dept, asRole) {
       if (f.status !== 'approved') fail('The faculty member must be approved in ' + D + ' first');
       if (!isActive(f)) fail('This faculty member is disabled in ' + D);
       if (isStaff(f)) fail(f.name + ' registered as Program Incharge / staff (no bill details), so subjects cannot be allotted to this account.');
+      if (!b.subject_id && b.new_code) { // a subject that is not in the list yet, typed in the allocation form
+        const program = txt(b.program, 80, 'Programme', true);
+        if (!inScope(scope, program)) fail('You can allot subjects only for your programmes (' + piA.programs.join(', ') + ').', 403);
+        const code = txt(b.new_code, 20, 'Subject code', true).toUpperCase(), sem = txt(b.semester, 10, 'Semester');
+        const name = txt(b.new_name, 150, 'Subject name', true);
+        if (!/^[A-Z0-9][A-Z0-9 ./-]*$/.test(code)) fail('Subject code should contain only letters, numbers, - . /');
+        const known = deptSubjects().find((s2) => s2.code === code && s2.program === program);
+        if (known) b.subject_id = known.id;
+        else {
+          const ns = insert('Subjects', { code, name, program, semester: sem, created_at: now(), dept: D });
+          audit(me, 'subject_added', code + ' ' + program + ' (from allocation)');
+          b.subject_id = ns.id;
+        }
+      }
       const sb = byId('Subjects', b.subject_id);
       if (!sb || !inD(sb.dept)) fail('Subject not found');
       if (!inScope(scope, sb.program)) fail('You can allot subjects only for your programmes (' + piA.programs.join(', ') + ').', 403);

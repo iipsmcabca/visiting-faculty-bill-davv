@@ -63,6 +63,18 @@ const isStaff = () => !!session && (role() === 'admin' || role() === 'pi');
 const isPI = () => !!session && (role() === 'pi' || (role() === 'faculty' && !!session.user.pi));
 const home = () => (session.user.must_change ? (isStaff() ? '#/a/password' : '#/f/password') : isStaff() ? '#/a/dashboard' : '#/f/dashboard');
 
+// Show / hide password: an eye button on every password box
+function eyes(root) {
+  $$('input[type=password]:not([data-eye])', root).forEach((inp) => {
+    inp.dataset.eye = '1';
+    const w = document.createElement('span'); w.className = 'pw-wrap'; inp.parentNode.insertBefore(w, inp); w.appendChild(inp);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'pw-eye'; b.setAttribute('aria-label', 'Show password'); b.textContent = 'Show';
+    b.onclick = () => { const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; b.textContent = show ? 'Hide' : 'Show'; b.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); };
+    w.appendChild(b);
+  });
+}
+new MutationObserver(() => eyes(document)).observe(document.body, { childList: true, subtree: true });
+
 function toast(msg, err = false) {
   const t = $('#toast');
   t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '');
@@ -241,9 +253,11 @@ function login() {
     </div></div>`;
   $('#f').onsubmit = async (e) => {
     e.preventDefault();
-    const fd = formData(e.target);
+    const fd = formData(e.target), btn = e.target.querySelector('button.btn');
     let r;
+    btn.disabled = true; btn.textContent = 'Signing in…';
     try { r = await api('/auth/login', { method: 'POST', body: fd }); } catch (err) {
+      btn.disabled = false; btn.textContent = 'Sign In';
       const dd = err.data || {};
       if (dd.wrong_dept) return wrongDeptPopup(fd, dd.can_request);
       if (dd.request_sent) return modal({ title: 'Request sent', text: err.message, ok: true, buttons: [{ label: 'OK', primary: true }] });
@@ -411,14 +425,14 @@ function forgot() {
 
 // ===== shell =====
 const MENUS = {
-  faculty: [['dashboard', 'Dashboard'], ['appointments', 'My Subjects'], ['lectures', 'Mark Attendance'], ['history', 'Attendance History'], ['bills', 'View Bill'], ['profile', 'My Profile'], ['password', 'Change Password']],
+  faculty: [['dashboard', 'Dashboard'], ['lectures', 'Mark Attendance'], ['history', 'Attendance History'], ['bills', 'View Bill']], // profile + password: from the name at the bottom of the menu
   admin: [['dashboard', 'Dashboard'], ['faculty', 'Faculty Management'], ['subjects', 'Subject List'], ['appointments', 'Subject Allocation'], ['attendance', 'Attendance Records'],
     ['lectures', 'Verify Attendance'], ['bills', 'Bill Generation'], ['summary', 'Monthly Summary'], ['pis', 'Program Incharges'], ['password', 'Change Password']],
-  pi: [['dashboard', 'Dashboard'], ['appointments', 'Subject Allocation'], ['subjects', 'Subject List'], ['password', 'Change Password']],
+  pi: [['dashboard', 'Dashboard'], ['faculty', 'Faculty Management'], ['appointments', 'Subject Allocation'], ['attendance', 'Attendance Records'], ['bills', 'Bill Generation'], ['summary', 'Monthly Summary']],
   staff: [['dashboard', 'Dashboard'], ['password', 'Change Password']],
 };
 const isStaffAcct = () => !!session && session.user.role === 'faculty' && session.user.kind === 'staff';
-const PI_PAGES = MENUS.pi.map((m) => m[0]);
+const PI_PAGES = MENUS.pi.map((m) => m[0]).concat(['password']);
 const initials = (n) => String(n || '').replace(/^(dr|prof|mr|mrs|ms|ca)\.?\s+/i, '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 // Profile panel (opens from the name at the bottom of the menu)
 async function profilePanel() {
@@ -441,14 +455,16 @@ function shell(active, inner) {
   menu = menu.map(([k, l]) => [k, l, p]);
   // a registered user who was given the Program Incharge role in this department gets the PI pages too
   const facPI = rl === 'faculty' && isPI() && !session.user.must_change;
-  if (facPI) menu = menu.concat([['-', 'Program Incharge'], ['dashboard', 'PI Dashboard', 'a'], ['appointments', 'Allot Subjects', 'a'], ['subjects', 'Programme Subjects', 'a']]);
-  const label = (session.user.super && rl === 'admin' ? 'Super Admin' : rl === 'admin' ? 'Department Admin' : rl === 'pi' || facPI ? 'Program Incharge' : isStaffAcct() ? 'Staff' : 'Visiting Faculty') + ' · ' + DEPT;
+  if (facPI) menu = menu.concat([['-', 'Program Incharge']], MENUS.pi.map(([k, l]) => [k, k === 'dashboard' ? 'PI Dashboard' : l, 'a']));
+  const label = (session.user.super && rl === 'admin' ? 'Super Admin' : rl === 'admin' ? 'Department Admin' : rl === 'pi' || facPI ? 'Program Incharge' : isStaffAcct() ? 'Staff' : 'Faculty Portal') + ' · ' + DEPT;
   const here = location.hash.replace(/^#\/?/, '').split('/').slice(0, 2).join('/');
   app.innerHTML = `<div class="shell"><aside class="side"><div class="role">${esc(label)}</div>
     ${menu.map(([k, l, pp]) => k === '-' ? `<div class="role side-sep">${esc(l)}</div>` : `<a href="#/${pp}/${k}" class="${pp + '/' + k === here || (!here.includes('/') && k === active) ? 'active' : ''}">${l}</a>`).join('')}
-    <button class="side-user" id="sideUser" title="My profile"><span class="av">${esc(initials(session.user.name))}</span><span><b>${esc(session.user.name)}</b><small>${esc(label.split(' · ')[0])}</small></span></button>
+    <button class="side-user" id="sideUser" title="My profile"><span class="av">${esc(initials(session.user.name))}</span><span><b>${esc(session.user.name)}</b><small>${esc(label.split(' · ')[0].replace('Faculty Portal', 'Faculty'))}</small></span></button>
+    <button class="side-out" id="sideOut">Sign Out</button>
     </aside><main class="content" id="c">${inner || '<div class="empty">Loading…</div>'}</main></div>`;
   $('#sideUser').onclick = profilePanel;
+  $('#sideOut').onclick = () => { setSession(null); location.hash = '#/login'; };
   return $('#c');
 }
 const table = (heads, rows) => rows.length
@@ -571,29 +587,13 @@ async function staffDashboard() {
 F.dashboard = async () => {
   if (isStaffAcct()) return staffDashboard();
   const c = shell('dashboard');
-  const [s, appts, info] = await Promise.all([api('/my/stats'), api('/my/appointments'), api('/my/departments')]);
-  const mine = info.departments, others = Object.keys(DEPTS).filter((k) => !mine.some((x) => x.dept === k));
-  c.innerHTML = `<div class="page-head"><div><h2>Welcome, ${esc(session.user.name)}</h2><p class="muted">Your teaching summary in <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)}${s.uvfin ? ` · UVFIN <b>${esc(s.uvfin)}</b>` : ''}</p></div></div>
-    ${isPI() ? `<div class="notice" style="margin:0 0 18px"><div class="cal" aria-hidden="true"><i>ROLE</i><b>PI</b></div><div><h3>You are Program Incharge in ${esc(DEPT)}</h3>
-      <p>Programmes: <strong>${esc(session.user.programs && session.user.programs.length ? session.user.programs.join(', ') : 'all programmes')}</strong>. <a href="#/a/appointments">Allot subjects to faculty →</a></p></div></div>` : ''}
-    ${s.profile_missing && s.profile_missing.length ? `<div class="notice" style="margin:0 0 18px"><div class="cal" aria-hidden="true"><i>ACTION</i><b>!</b></div><div><h3>Complete your profile</h3>
-      <p>Your bill cannot be generated until you add: <strong>${esc(s.profile_missing.join(', '))}</strong>. <a href="#/f/profile">Open My Profile →</a></p></div></div>` : ''}
-    <div class="panel"><h3>My departments</h3><div class="dept-tabs">
-      ${mine.map((x) => `<button class="dept-tab ${x.dept === DEPT ? 'on' : ''}" data-sw="${x.dept}" ${x.status !== 'approved' ? 'disabled' : ''}>
-        <b>${esc(x.dept)}</b> ${x.status === 'approved' ? (x.dept === DEPT ? '<span class="muted">(viewing)</span>' : '<span class="muted">switch →</span>') : badge(x.status)}</button>`).join('')}
-      ${others.length ? `<select id="joinSel"><option value="">+ Teach in another department…</option>${others.map((k) => `<option value="${k}">${k} – ${esc(DEPTS[k].name)}</option>`).join('')}</select>` : ''}
-    </div></div>
-    <div class="stats">
-      <div class="stat"><div class="n">${s.active_subjects}</div><div class="l">Allocated subjects</div></div>
-      <div class="stat"><div class="n">${hrs(s.hours_this_month)}</div><div class="l">Hours this month</div></div>
-      <div class="stat"><div class="n">${s.lectures}</div><div class="l">Classes logged</div></div>
-      <div class="stat"><div class="n">${money(s.paid)}</div><div class="l">Honorarium paid</div></div>
-    </div>
-    <div class="panel"><h3>My subjects</h3>${table(['Subject', 'Programme', 'Session', 'Type', '#Rate', 'Status'],
-    appts.filter((a) => a.status !== 'revoked').slice(0, 8).map((a) => `<tr><td>${esc(a.code)} – ${esc(a.subject_name)}</td><td>${esc(a.program)} ${a.semester ? 'Sem ' + esc(a.semester) : ''}${a.section ? ' · Sec ' + esc(a.section) : ''}</td>
-      <td>${esc(a.session)}</td><td>${esc(a.type)}</td><td class="num">${a.rate_per_hour ? '₹' + rupees(a.rate_per_hour) + '/hr' : money(a.rate_per_lecture) + '/lec'}</td><td>${badge(a.status === 'accepted' ? 'active' : a.status)}</td></tr>`))}</div>`;
-  $$('[data-sw]').forEach((b) => (b.onclick = () => { if (b.dataset.sw !== DEPT) switchDept(b.dataset.sw); }));
-  if ($('#joinSel')) $('#joinSel').onchange = (e) => { if (e.target.value) switchDept(e.target.value); };
+  const appts = (await api('/my/appointments')).filter((x) => x.status === 'accepted' || x.status === 'offered');
+  const ses = sessionOf(new Date().toLocaleDateString('en-CA'));
+  c.innerHTML = `<div class="page-head"><div><h2>${esc(fullName(session.user))}</h2><p class="muted">${esc(monthLabel(thisMonth()))} · Session ${esc(ses)}</p></div></div>
+    <div class="panel"><div class="page-head" style="margin:0 0 10px"><h3 style="margin:0">My Allocated Subjects</h3><span class="badge completed">Session ${esc(ses)}</span></div>
+    ${table(['Course', 'Sem', 'Sec', 'Subject', 'Type', '#Rate'], appts.map((x) => `<tr><td><b>${esc(x.program)}</b></td><td>${esc(x.semester || '')}</td><td>${esc(x.section || '')}</td>
+      <td><b class="code">${esc(x.code)}</b><br>${esc(x.subject_name)}</td><td><span class="badge ${x.type === 'Practical' ? 'pending' : 'completed'}">${esc(x.type)}</span></td>
+      <td class="num">${x.rate_per_hour ? '₹' + rupees(x.rate_per_hour) + '/hr' : money(x.rate_per_lecture) + '/lec'}</td></tr>`))}</div>`;
 };
 
 F.profile = async () => {
@@ -799,16 +799,16 @@ async function facultyProfile(id, after) {
     <h4>Assign UVFIN</h4><form id="uvf" class="inline-form"><div class="field"><input name="uvfin" value="${esc(f.uvfin || '')}" maxlength="20" placeholder="Leave empty to create one automatically" style="text-transform:uppercase"></div><button class="btn sm">Assign UVFIN</button></form>
     <div class="sheet-actions">
       <button class="btn sm ${f.active ? 'danger' : 'ok'}" id="pAct">${f.active ? 'Disable Faculty' : 'Enable Faculty'}</button>
-      ${f.status !== 'approved' ? `<button class="btn sm ok" id="pApprove">Approve</button>` : f.kind === 'staff' ? '<a class="btn sm ghost" href="#/a/pis">Give PI role</a>' : `<a class="btn sm ghost" href="#/a/appointments" id="pAlloc">Allocate Subject</a>`}
-      <button class="btn sm ghost" id="pEdit">Edit details</button><button class="btn sm ghost" id="pReset">Reset password</button>
+      ${f.status !== 'approved' ? `<button class="btn sm ok" id="pApprove">Approve</button>` : f.kind === 'staff' ? (isPI() ? '' : '<a class="btn sm ghost" href="#/a/pis">Give PI role</a>') : `<a class="btn sm ghost" href="#/a/appointments" id="pAlloc">Allocate Subject</a>`}
+      ${isPI() ? '' : '<button class="btn sm ghost" id="pEdit">Edit details</button><button class="btn sm ghost" id="pReset">Reset password</button>'}
     </div>`, true);
   $('#pRev', dlg).onclick = async () => { const r = await run(() => api(`/admin/faculty/${id}/reveal`)); $('#pAcct', dlg).textContent = r.account_no || ''; $('#pPan', dlg).textContent = r.pan || ''; $('#pAad', dlg).textContent = r.aadhaar || ''; $('#pRev', dlg).remove(); };
   $('#uvf', dlg).onsubmit = async (e) => { e.preventDefault(); const r = await run(() => api(`/admin/faculty/${id}/uvfin`, { method: 'POST', body: formData(e.target) })); toast('UVFIN ' + r.uvfin + ' assigned'); facultyProfile(id, after); after && after(); };
   $('#pAct', dlg).onclick = async () => { if (f.active && !confirm(`Disable ${f.name}? They will not be able to sign in to ${DEPT}.`)) return; await run(() => api(`/admin/faculty/${id}/active`, { method: 'PATCH', body: { active: !f.active } }), f.active ? 'Disabled' : 'Enabled'); facultyProfile(id, after); after && after(); };
   if ($('#pAlloc', dlg)) $('#pAlloc', dlg).onclick = () => { ALLOC_FAC = id; closeModal(); };
   if ($('#pApprove', dlg)) $('#pApprove', dlg).onclick = async () => { closeModal(); await decide(id, 'approved', after); };
-  $('#pEdit', dlg).onclick = () => editFaculty(f, after);
-  $('#pReset', dlg).onclick = async () => {
+  if ($('#pEdit', dlg)) $('#pEdit', dlg).onclick = () => editFaculty(f, after);
+  if ($('#pReset', dlg)) $('#pReset', dlg).onclick = async () => {
     if (!confirm('Reset this faculty member\'s password?')) return;
     const r = await run(() => api(`/admin/faculty/${id}/reset-password`, { method: 'POST' }));
     prompt('Temporary password – share it privately with the faculty member (they must change it after signing in):', r.temporary_password);
@@ -898,22 +898,27 @@ A.appointments = async () => {
   const c = shell('appointments');
   const [rows, fac0, subs] = await Promise.all([api('/admin/appointments'), api('/admin/faculty?status=approved&active=active'), api('/admin/subjects')]);
   const fac = fac0.filter((f) => f.kind !== 'staff'); // PI / staff accounts are not allotted subjects
-  const progs = [...new Set(subs.map((s) => s.program))];
+  const myProgs = isPI() && session.user.programs ? session.user.programs : [];
+  const progs = [...new Set(subs.map((s) => s.program).concat(myProgs))].sort();
+  const NEW = '__new';
   const pre = ALLOC_FAC; ALLOC_FAC = null;
   const shown = rows.filter((a) => (ALLOC_SHOW_ALL || !pre || String(a.faculty_id) === String(pre)));
   const scope = isPI() ? (session.user.programs && session.user.programs.length ? session.user.programs.join(', ') : 'all programmes') : '';
   c.innerHTML = `<div class="page-head"><div><h2>Subject Allocation</h2><p class="muted">Allot subjects to enrolled (approved) faculty with type and per-hour rate${scope ? ' · your programmes: <b>' + esc(scope) + '</b>' : ''}</p></div></div>
-    <div class="panel"><h3>Assign New Subject</h3>${fac.length && subs.length ? `<form id="f">
+    <div class="panel"><h3>Assign New Subject</h3>${fac.length ? `<form id="f">
       <div class="field"><label>Select Faculty (Name or UVFIN) *</label>${facultyPicker(fac, pre)}</div>
       <div class="grid3">
-        <div class="field"><label>Program Name *</label><select name="program" required><option value="">Select Program</option>${progs.map((p) => `<option>${esc(p)}</option>`).join('')}</select></div>
-        <div class="field"><label>Semester *</label><select name="semester" disabled><option value="">Select Sem</option></select></div>
+        <div class="field"><label>Program Name *</label><select name="program" required><option value="">Select Program</option>${progs.map((p) => `<option>${esc(p)}</option>`).join('')}${myProgs.length ? '' : `<option value="${NEW}">+ Type a new programme</option>`}</select>
+          <input name="new_program" maxlength="80" placeholder="Type programme name" hidden></div>
+        <div class="field"><label>Semester *</label><select name="semester" disabled><option value="">Select Sem</option></select>
+          <input name="new_semester" maxlength="10" placeholder="Type semester, e.g. 3" hidden></div>
         <div class="field"><label>Section</label><select name="section"><option value="">N/A</option><option value="A">Section A</option><option value="B">Section B</option><option value="C">Section C</option></select></div>
         <div class="field"><label>Academic Session *</label><select name="session">${sessionChoices().map((s, i) => `<option ${i === 1 ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
-        <div class="field" style="grid-column:span 2"><label>Subject (Name – Code) *</label><select name="subject_id" required disabled><option value="">Select Subject</option></select></div>
+        <div class="field" style="grid-column:span 2"><label>Subject (Name – Code) *</label><select name="subject_id" required disabled><option value="">Select Subject</option></select>
+          <div class="grid2 new-sub" hidden><input name="new_code" maxlength="20" placeholder="Subject code, e.g. IC-702B" style="text-transform:uppercase"><input name="new_name" maxlength="150" placeholder="Subject name"></div></div>
         <div class="field"><label>Type *</label><select name="type" required><option value="">Select…</option><option>Theory</option><option>Practical</option></select></div>
         <div class="field"><label>Per Hour Rate (₹) *</label><select name="rate_per_hour" required><option value="">Select Rate…</option>${RATES.map((r) => `<option value="${r}">₹ ${r}</option>`).join('')}</select></div>
-      </div><button class="btn">Assign Subject</button></form>` : `<p class="muted">${subs.length ? 'No approved, active faculty yet.' : (isPI() ? 'No subjects in your programmes yet – ask the department admin to add them.' : 'Add subjects in Subject List first.')}</p>`}</div>
+      </div><button class="btn">Assign Subject</button></form>` : '<p class="muted">No approved, active faculty yet.</p>'}</div>
     <div class="panel"><div class="page-head" style="margin:0 0 10px"><h3 style="margin:0">Current Allocations (${shown.filter((a) => a.status !== 'revoked').length})</h3>
       <div class="filters">${pre ? `<button class="btn sm ghost" id="tog">${ALLOC_SHOW_ALL ? 'Showing all faculty' : 'Showing selected faculty'}</button>` : ''}
         <label class="muted small"><input type="checkbox" id="rv"> show revoked</label><input type="search" id="aq" placeholder="Search allocations…"></div></div>
@@ -929,20 +934,29 @@ A.appointments = async () => {
   const f = $('#f');
   if (f) {
     wirePicker(f);
-    const setSems = () => { const sems = [...new Set(subs.filter((s) => s.program === f.program.value).map((s) => s.semester))].sort((p, q) => +p - +q);
-      f.semester.innerHTML = '<option value="">Select Sem</option>' + sems.map((s) => `<option value="${esc(s)}">${s ? 'Semester ' + esc(s) : '(no semester)'}</option>`).join('');
+    // a value that is not in a list can be typed: "+ Type a new …" shows a box under the list
+    const typed = (sel, box, on) => { box.hidden = !on; box.required = on; if (!on) box.value = ''; };
+    const prog = () => (f.program.value === NEW ? f.new_program.value.trim() : f.program.value);
+    const sem = () => (f.semester.value === NEW ? f.new_semester.value.trim() : f.semester.value);
+    const setSems = () => { typed(f.program, f.new_program, f.program.value === NEW);
+      const sems = [...new Set(subs.filter((s) => s.program === prog()).map((s) => s.semester))].sort((p, q) => +p - +q);
+      f.semester.innerHTML = '<option value="">Select Sem</option>' + sems.map((s) => `<option value="${esc(s)}">${s ? 'Semester ' + esc(s) : '(no semester)'}</option>`).join('') + `<option value="${NEW}">+ Type a new semester</option>`;
       f.semester.disabled = !f.program.value; setSubs(); };
-    const setSubs = () => { const list = subs.filter((s) => s.program === f.program.value && String(s.semester) === f.semester.value);
-      f.subject_id.innerHTML = '<option value="">Select Subject</option>' + list.map((s) => `<option value="${s.id}">${esc(s.name)} – ${esc(s.code)}</option>`).join('');
-      f.subject_id.disabled = !list.length;
-      if (list.length) { /* guess type from the name */ }
-    };
-    f.program.onchange = setSems; f.semester.onchange = setSubs;
-    f.subject_id.onchange = () => { const s = subs.find((x) => String(x.id) === f.subject_id.value); if (s && !f.type.value) f.type.value = /lab|practical/i.test(s.name) ? 'Practical' : 'Theory'; };
+    const setSubs = () => { typed(f.semester, f.new_semester, f.semester.value === NEW);
+      const list = subs.filter((s) => s.program === prog() && String(s.semester) === sem());
+      f.subject_id.innerHTML = '<option value="">Select Subject</option>' + list.map((s) => `<option value="${s.id}">${esc(s.name)} – ${esc(s.code)}</option>`).join('') + `<option value="${NEW}">+ Type a new subject</option>`;
+      f.subject_id.disabled = !f.semester.value; newSub(); };
+    const newSub = () => { const on = f.subject_id.value === NEW; $('.new-sub', f).hidden = !on; f.new_code.required = f.new_name.required = on; };
+    f.program.onchange = setSems; f.semester.onchange = setSubs; f.new_program.oninput = () => { if (f.semester.value !== NEW) setSems(); };
+    f.subject_id.onchange = () => { newSub(); const s = subs.find((x) => String(x.id) === f.subject_id.value); if (s && !f.type.value) f.type.value = /lab|practical/i.test(s.name) ? 'Practical' : 'Theory'; };
     f.onsubmit = async (e) => {
       e.preventDefault();
       if (!f.faculty_id.value) return toast('Select a faculty member', true);
-      await run(() => api('/admin/appointments', { method: 'POST', body: formData(f) }), 'Subject assigned');
+      const body = formData(f);
+      body.program = prog(); body.semester = sem();
+      if (body.subject_id === NEW) { body.subject_id = ''; } else { delete body.new_code; delete body.new_name; }
+      delete body.new_program; delete body.new_semester;
+      await run(() => api('/admin/appointments', { method: 'POST', body }), 'Subject assigned');
       ALLOC_FAC = f.faculty_id.value; A.appointments();
     };
   }
@@ -1094,13 +1108,10 @@ PI.dashboard = async () => {
       <span class="badge completed">Session ${esc(s.session)}</span></div>
     <div class="stats">
       ${card(s.faculty, 'Enrolled faculty available', '#/a/appointments')}
-      ${card(s.subjects, 'Subjects in your programmes', '#/a/subjects')}
+      ${card(s.subjects, 'Subjects in your programmes', '#/a/appointments')}
       ${card(s.active_appointments, 'Active allotments', '#/a/appointments')}
       ${card(s.by_me, 'Allotted by you', '#/a/appointments')}
-    </div>
-    <div class="panel"><h3>What you can do</h3><p>Allot subjects of your programmes to faculty who are already approved in ${esc(DEPT)}, set Theory/Practical and the per-hour rate, and edit or revoke allotments.
-      Faculty approval, attendance and bills are handled by the department admin.</p>
-      <a class="btn" href="#/a/appointments">Allot a Subject</a></div>`;
+    </div>`;
 };
 PI.subjects = async () => {
   const c = shell('subjects');
