@@ -58,7 +58,7 @@ function pwProblem(pw, email) {
   return '';
 }
 const isStaff = () => !!session && (session.user.role === 'admin' || session.user.role === 'pi');
-const isPI = () => !!session && session.user.role === 'pi';
+const isPI = () => !!session && (session.user.role === 'pi' || (session.user.role === 'faculty' && !!session.user.pi));
 const home = () => (session.user.must_change ? (isStaff() ? '#/a/password' : '#/f/password') : isStaff() ? '#/a/dashboard' : '#/f/dashboard');
 
 function toast(msg, err = false) {
@@ -194,7 +194,7 @@ async function switchDept(code) {
     let info;
     try { info = await api('/my/departments'); } catch (e) { return toast(e.message, true); }
     const mb = info.departments.find((x) => x.dept === code);
-    if (mb && mb.status === 'approved') { setDept(code); go(home()); toast('Showing ' + code + ' subjects'); return; }
+    if (mb && mb.status === 'approved') { setDept(code); setSession({ ...session, user: { ...session.user, pi: !!mb.pi, programs: mb.programs || [] } }); go(home()); toast('Showing ' + code + ' subjects'); return; }
     if (mb && mb.status === 'pending') return toast('Your request to teach in ' + code + ' is awaiting approval', true);
     if (mb && mb.status === 'rejected') return toast('Your request to teach in ' + code + ' was not approved', true);
     if (!confirm('You do not teach in ' + code + ' yet. Send a request to the ' + code + ' administrator?')) return;
@@ -386,10 +386,15 @@ const MENUS = {
 const PI_PAGES = MENUS.pi.map((m) => m[0]);
 function shell(active, inner) {
   const role = session.user.role, p = role === 'faculty' ? 'f' : 'a';
-  const menu = session.user.must_change ? [['password', 'Change Password']] : MENUS[role].concat(session.user.super ? [['admins', 'Department Admins']] : []);
-  const label = (session.user.super ? 'Super Admin' : role === 'admin' ? 'Department Admin' : role === 'pi' ? 'Program Incharge' : 'Visiting Faculty') + ' · ' + DEPT;
+  let menu = session.user.must_change ? [['password', 'Change Password']] : MENUS[role].concat(session.user.super ? [['admins', 'Department Admins']] : []);
+  menu = menu.map(([k, l]) => [k, l, p]);
+  // a registered user who was given the Program Incharge role in this department gets the PI pages too
+  const facPI = role === 'faculty' && isPI() && !session.user.must_change;
+  if (facPI) menu = menu.concat([['-', 'Program Incharge'], ['dashboard', 'PI Dashboard', 'a'], ['appointments', 'Allot Subjects', 'a'], ['subjects', 'Programme Subjects', 'a']]);
+  const label = (session.user.super ? 'Super Admin' : role === 'admin' ? 'Department Admin' : role === 'pi' || facPI ? 'Program Incharge' : 'Visiting Faculty') + ' · ' + DEPT;
+  const here = location.hash.replace(/^#\/?/, '').split('/').slice(0, 2).join('/');
   app.innerHTML = `<div class="shell"><aside class="side"><div class="role">${esc(label)}</div>
-    ${menu.map(([k, l]) => `<a href="#/${p}/${k}" class="${k === active ? 'active' : ''}">${l}</a>`).join('')}
+    ${menu.map(([k, l, pp]) => k === '-' ? `<div class="role side-sep">${esc(l)}</div>` : `<a href="#/${pp}/${k}" class="${pp + '/' + k === here || (!here.includes('/') && k === active) ? 'active' : ''}">${l}</a>`).join('')}
     </aside><main class="content" id="c">${inner || '<div class="empty">Loading…</div>'}</main></div>`;
   return $('#c');
 }
@@ -492,6 +497,8 @@ F.dashboard = async () => {
   const [s, appts, info] = await Promise.all([api('/my/stats'), api('/my/appointments'), api('/my/departments')]);
   const mine = info.departments, others = Object.keys(DEPTS).filter((k) => !mine.some((x) => x.dept === k));
   c.innerHTML = `<div class="page-head"><div><h2>Welcome, ${esc(session.user.name)}</h2><p class="muted">Your teaching summary in <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)}${s.uvfin ? ` · UVFIN <b>${esc(s.uvfin)}</b>` : ''}</p></div></div>
+    ${isPI() ? `<div class="notice" style="margin:0 0 18px"><div class="cal" aria-hidden="true"><i>ROLE</i><b>PI</b></div><div><h3>You are Program Incharge in ${esc(DEPT)}</h3>
+      <p>Programmes: <strong>${esc(session.user.programs && session.user.programs.length ? session.user.programs.join(', ') : 'all programmes')}</strong>. <a href="#/a/appointments">Allot subjects to faculty →</a></p></div></div>` : ''}
     ${s.profile_missing && s.profile_missing.length ? `<div class="notice" style="margin:0 0 18px"><div class="cal" aria-hidden="true"><i>ACTION</i><b>!</b></div><div><h3>Complete your profile</h3>
       <p>Your bill cannot be generated until you add: <strong>${esc(s.profile_missing.join(', '))}</strong>. <a href="#/f/profile">Open My Profile →</a></p></div></div>` : ''}
     <div class="panel"><h3>My departments</h3><div class="dept-tabs">
@@ -693,7 +700,7 @@ A.faculty = async () => {
       <button class="btn sm">Filter</button></form>
     <div class="panel">${table(['UVFIN', 'Faculty Name', 'Qualification', 'Status', 'Allocate Subject', 'Actions'],
     rows.map((f) => `<tr><td>${f.uvfin ? esc(f.uvfin) : '<span class="badge pending">Pending</span>'}</td>
-      <td><b>${esc(f.name)}</b><br><span class="muted">${esc(f.email)}</span>${f.reset_requested ? '<br><span class="badge pending">reset requested</span>' : ''}${f.other_depts ? `<br><span class="muted">Also in ${esc(f.other_depts)}</span>` : ''}</td>
+      <td><b>${esc(f.name)}</b><br><span class="muted">${esc(f.email)}</span>${f.reset_requested ? '<br><span class="badge pending">reset requested</span>' : ''}${f.other_depts ? `<br><span class="muted">Also in ${esc(f.other_depts)}</span>` : ''}${f.pi ? `<br><span class="badge completed">Program Incharge${f.pi_programs.length ? ' · ' + esc(f.pi_programs.join(', ')) : ''}</span>` : ''}</td>
       <td>${esc(f.qualification || '')}</td>
       <td>${f.status !== 'approved' ? badge(f.status) : f.active ? '<span class="badge approved">Active</span>' : '<span class="badge rejected">Inactive</span>'}${f.active_by ? `<br><span class="muted small">${f.active ? 'Enabled' : 'Disabled'} by ${esc(f.active_by)}</span>` : ''}</td>
       <td>${f.status === 'approved' && f.active ? `<button class="btn sm ok" data-alloc="${f.id}">Allocate Subject</button>` : ''}</td>
@@ -965,43 +972,51 @@ PI.subjects = async () => {
   $('#sq').oninput = () => { const q = $('#sq').value.toLowerCase(); $$('#st tbody tr').forEach((tr) => { tr.hidden = q && !tr.dataset.k.includes(q); }); };
 };
 
-// Department admin: give the Program Incharge role
+// Department admin: give the Program Incharge role to a registered (approved) user of this department
 A.pis = async () => {
   const c = shell('pis');
   if (!DEPT) { c.innerHTML = '<div class="empty">Choose a department first.</div>'; return; }
-  const { pis, programs } = await api('/admin/pis');
+  const [{ pis, programs }, fac] = await Promise.all([api('/admin/pis'), api('/admin/faculty?status=approved')]);
+  const cand = fac.filter((f) => !f.pi);
   const progBoxes = (sel = []) => programs.length
     ? `<div class="chips">${programs.map((p) => `<label class="chip"><input type="checkbox" name="programs" value="${esc(p)}" ${sel.includes(p) ? 'checked' : ''}> ${esc(p)}</label>`).join('')}</div><p class="muted small">Leave all unticked to allow every programme of ${esc(DEPT)}.</p>`
     : '<p class="muted small">No programmes yet – add subjects in Subject List first. Without programmes the Program Incharge can allot every subject.</p>';
   const progsOf = (form) => [...form.querySelectorAll('input[name=programs]:checked')].map((i) => i.value);
-  c.innerHTML = `<div class="page-head"><div><h2>Program Incharges</h2><p class="muted">Give the Program Incharge role. A Program Incharge signs in to ${esc(DEPT)} and allots subjects of their programmes to enrolled faculty. They cannot approve faculty, see bank details, attendance or bills.</p></div></div>
-    <div class="panel"><h3>Add Program Incharge</h3><form id="f"><div class="grid3">
-      <div class="field"><label>Name *</label><input name="name" required maxlength="100"></div>
-      <div class="field"><label>E-mail (login) *</label><input name="email" type="email" required maxlength="120"></div>
-      <div class="field"><label>Mobile</label><input name="phone" inputmode="numeric" maxlength="13"></div>
-    </div><div class="field"><label>Programmes</label>${progBoxes()}</div><button class="btn">Create Program Incharge</button></form></div>
-    <div class="panel">${table(['Name', 'Programmes', 'Status', 'Allotments', 'Actions'], pis.map((u) => `<tr>
-      <td><b>${esc(u.name)}</b><br><span class="muted">${esc(u.email)}</span>${u.must_change ? '<br><span class="badge pending">first sign-in pending</span>' : ''}</td>
+  c.innerHTML = `<div class="page-head"><div><h2>Program Incharges</h2><p class="muted">A Program Incharge first <b>registers like any user</b> (Register Now on the ${esc(DEPT)} sign-in page) and is approved in Faculty Management. Then give them the role here. They keep their own login and can allot subjects of their programmes to faculty; they cannot approve faculty, see bank details, attendance or bills.</p></div></div>
+    <div class="panel"><h3>Give Program Incharge role</h3>${cand.length ? `<form id="f">
+      <div class="field"><label>Registered user (name, e-mail or UVFIN) *</label>${facultyPicker(cand)}</div>
+      <div class="field"><label>Programmes</label>${progBoxes()}</div><button class="btn">Give PI role</button></form>`
+      : `<p class="muted">No approved users without the role. Ask the Program Incharge to register under ${esc(DEPT)}, then approve them in <a href="#/a/faculty">Faculty Management</a>.</p>`}</div>
+    <div class="panel"><h3>Current Program Incharges (${pis.length})</h3>${table(['Name', 'Programmes', 'Status', 'Allotments', 'Given by', 'Actions'], pis.map((u) => `<tr>
+      <td><b>${esc(u.name)}</b><br><span class="muted">${esc(u.email)}</span>${u.legacy ? '<br><span class="badge pending">separate PI login</span>' : ''}</td>
       <td>${u.programs.length ? u.programs.map(esc).join(', ') : '<span class="muted">All programmes</span>'}</td>
       <td>${u.active ? '<span class="badge approved">Active</span>' : '<span class="badge rejected">Disabled</span>'}</td><td>${u.allocations}</td>
+      <td class="small">${esc(u.given_by)}${u.given_at ? '<br><span class="muted">' + d(u.given_at) + '</span>' : ''}</td>
       <td class="actions"><button class="btn sm ghost" data-edit="${u.id}">Programmes</button>
-        <button class="btn sm ${u.active ? 'ghost' : 'ok'}" data-act="${u.id}" data-on="${u.active ? '' : '1'}">${u.active ? 'Disable' : 'Enable'}</button>
-        <button class="btn sm ghost" data-reset="${u.id}">Reset password</button></td></tr>`))}</div>`;
-  $('#f').onsubmit = async (e) => {
-    e.preventDefault();
-    const fd = formData(e.target); fd.programs = progsOf(e.target);
-    const r = await run(() => api('/admin/pis', { method: 'POST', body: fd }));
-    prompt('Program Incharge created. Temporary password – share it privately; they must set their own password after signing in (department ' + DEPT + '):', r.temporary_password);
-    A.pis();
-  };
+        ${u.legacy ? `<button class="btn sm ${u.active ? 'ghost' : 'ok'}" data-act="${u.id}" data-on="${u.active ? '' : '1'}">${u.active ? 'Disable' : 'Enable'}</button><button class="btn sm ghost" data-reset="${u.id}">Reset password</button>`
+          : `<button class="btn sm danger" data-rm="${u.id}">Remove role</button>`}</td></tr>`))}</div>`;
+  const f = $('#f');
+  if (f) {
+    wirePicker(f);
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!f.faculty_id.value) return toast('Select a registered user', true);
+      await run(() => api('/admin/pis/' + f.faculty_id.value, { method: 'PATCH', body: { pi: true, programs: progsOf(f) } }), 'Program Incharge role given');
+      A.pis();
+    };
+  }
   $$('[data-edit]').forEach((b) => (b.onclick = () => {
     const u = pis.find((x) => String(x.id) === b.dataset.edit);
     const dlg = sheet('Programmes of ' + u.name, `<form id="ep">${progBoxes(u.programs)}<button class="btn">Save</button></form>`);
     $('#ep', dlg).onsubmit = async (e) => { e.preventDefault(); await run(() => api('/admin/pis/' + u.id, { method: 'PATCH', body: { programs: progsOf(e.target) } }), 'Programmes saved'); closeModal(); A.pis(); };
   }));
+  $$('[data-rm]').forEach((b) => (b.onclick = async () => {
+    if (!confirm('Remove the Program Incharge role? The user keeps their normal account.')) return;
+    await run(() => api('/admin/pis/' + b.dataset.rm, { method: 'PATCH', body: { pi: false } }), 'Role removed'); A.pis();
+  }));
   $$('[data-act]').forEach((b) => (b.onclick = async () => {
     const on = !!b.dataset.on;
-    if (!on && !confirm('Disable this Program Incharge? They will be signed out and cannot sign in.')) return;
+    if (!on && !confirm('Disable this Program Incharge login?')) return;
     await run(() => api('/admin/pis/' + b.dataset.act, { method: 'PATCH', body: { active: on } }), on ? 'Enabled' : 'Disabled'); A.pis();
   }));
   $$('[data-reset]').forEach((b) => (b.onclick = async () => {

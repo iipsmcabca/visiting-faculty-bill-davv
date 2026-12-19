@@ -15,7 +15,7 @@
 const ADMIN_EMAIL = 'iipsmcabca@gmail.com'; // main (super) administrator
 const ADMIN_PASSWORD = ''; // set only while running setup(), then clear it again (never commit a real password)
 const DEPTS = ['IIPS', 'IMS', 'SATHM', 'SOE']; // department codes (must match the website's list)
-const SCHEMA_VERSION = '8';
+const SCHEMA_VERSION = '9';
 const SESSION_HOURS = 12;
 const SITE_URL = 'https://iipsmcabca.github.io/visiting-faculty-bill-davv/'; // used in password-reset e-mails
 const RESET_MINUTES = 30;
@@ -33,7 +33,8 @@ const TABLES = {
   Bills: ['id', 'faculty_id', 'period_from', 'period_to', 'total_lectures', 'total_amount', 'status', 'created_at', 'dept',
     'month', 'session', 'total_hours', 'generated_by'],
   // A faculty member can teach in several departments: one row per (faculty, department), each approved separately
-  Memberships: ['id', 'user_id', 'dept', 'status', 'created_at', 'decided_by', 'decided_at', 'active', 'active_by', 'active_at'],
+  Memberships: ['id', 'user_id', 'dept', 'status', 'created_at', 'decided_by', 'decided_at', 'active', 'active_by', 'active_at',
+    'pi', 'pi_programs', 'pi_by', 'pi_at'], // pi = TRUE: this registered user is a Program Incharge in this department
   BillItems: ['bill_id', 'lecture_id', 'amount'],
   Audit: ['at', 'user_id', 'email', 'dept', 'action', 'detail'],
   // one-time reset links: only a SHA-256 fingerprint of the link is stored
@@ -333,7 +334,16 @@ function escHtml(v) { return String(v || '').replace(/[&<>"']/g, (c) => ({ '&': 
 
 // ---- department memberships (faculty) ----
 function membership(userId, dept) { return rows('Memberships').find((mb) => mb.user_id === userId && mb.dept === dept); }
-function memberships(userId) { return rows('Memberships').filter((mb) => mb.user_id === userId).map((mb) => ({ dept: mb.dept, status: mb.status })); }
+function memberships(userId) { return rows('Memberships').filter((mb) => mb.user_id === userId).map((mb) => ({ dept: mb.dept, status: mb.status, pi: mb.pi === 'TRUE' && mb.status === 'approved', programs: progList(mb.pi_programs) })); }
+// Program Incharge access of a signed-in user in department D: null, or { programs: [...] } (empty list = every programme)
+function piAccess(u, D) {
+  if (!u || !D) return null;
+  if (u.role === 'pi') return u.dept === D ? { programs: progList(u.programs) } : null; // older separate PI logins
+  if (u.role !== 'faculty') return null;
+  const mb = membership(u.id, D);
+  return mb && mb.status === 'approved' && mb.active !== 'FALSE' && mb.pi === 'TRUE' ? { programs: progList(mb.pi_programs) } : null;
+}
+function withPi(u, D) { const p = pub(u), a = piAccess(u, D); if (u.role === 'faculty') { p.pi = !!a; p.programs = a ? a.programs : []; } return p; }
 function requestJoin(u, dept) {
   const mb = membership(u.id, dept);
   if (mb) return mb.status;
@@ -555,8 +565,8 @@ function route(method, path, b, query, token, dept) {
       if (st === 'rejected') fail('Your request to teach in ' + dept + ' was not approved. Contact the ' + dept + ' office.', 403);
       if (existing && existing.active === 'FALSE') fail('Your account in ' + dept + ' is disabled. Contact the ' + dept + ' office.', 403);
     }
-    if (u.role === 'admin' || u.role === 'pi') audit(u, 'login', dept);
-    return { token: makeToken(u), user: pub(u) };
+    if (u.role === 'admin' || u.role === 'pi' || piAccess(u, dept)) audit(u, 'login', dept);
+    return { token: makeToken(u), user: withPi(u, dept) };
   }
   if (method === 'POST' && path === '/auth/forgot') {
     const GENERIC = { ok: true, message: 'If this e-mail is registered, a password-reset link has been sent to it (valid for ' + RESET_MINUTES + ' minutes). Check your inbox and spam folder. If it does not arrive, contact your department administrator.' };
@@ -607,7 +617,7 @@ function route(method, path, b, query, token, dept) {
   if (me.must_change === 'TRUE' && path !== '/me' && path !== '/me/password') fail('Please change your temporary password first.', 428);
   if (!D) fail('Select a department first');
   const inD = (v) => v === D;
-  if (path === '/me') return pub(me);
+  if (path === '/me') return withPi(me, D);
   if (method === 'POST' && path === '/me/password') {
     if (!checkPw(me, b.current || '')) fail('Current password is wrong');
     requireStrong(b.next, me.email);
@@ -615,7 +625,7 @@ function route(method, path, b, query, token, dept) {
     setPassword(me, b.next, false);
     audit(me, 'password_changed', '');
     const fresh = byId('Users', me.id);
-    return { ok: true, token: makeToken(fresh), user: pub(fresh) };
+    return { ok: true, token: makeToken(fresh), user: withPi(fresh, D) };
   }
   if ((x = m(/^\/bills\/(\d+)$/)) && method === 'GET') {
     const bill = byId('Bills', x[1]);
@@ -636,9 +646,12 @@ function route(method, path, b, query, token, dept) {
   if ((x = m(/^\/appointments\/(\d+)$/)) && method === 'GET') {
     const a = byId('Appointments', x[1]);
     if (!a) fail('Not found', 404);
-    if (me.role === 'faculty' && a.faculty_id !== me.id) fail('Not allowed', 403);
     const av = apptView(a);
-    if (me.role !== 'faculty' && (!inD(av.dept) || !inScope(me, av.program))) fail('Not allowed', 403);
+    const pa = piAccess(me, D);
+    const asPi = pa && inD(av.dept) && inScope({ role: 'pi', programs: pa.programs.join(', ') }, av.program);
+    if (me.role === 'faculty' && a.faculty_id !== me.id && !asPi) fail('Not allowed', 403);
+    if (me.role === 'pi' && !asPi) fail('Not allowed', 403);
+    if (me.role === 'admin' && !inD(av.dept)) fail('Not allowed', 403);
     return clean(av);
   }
 
@@ -705,8 +718,11 @@ function route(method, path, b, query, token, dept) {
 
   // ---- admin ----
   if (path.startsWith('/admin/')) {
-    if (me.role !== 'admin' && me.role !== 'pi') fail('Not allowed', 403);
-    const isPI = me.role === 'pi';
+    const piA = me.role === 'admin' ? null : piAccess(me, D);
+    if (me.role !== 'admin' && !piA) fail('Not allowed', 403);
+    const isPI = !!piA;
+    // who the programme scope applies to: a Program Incharge acts with their own programmes
+    const scope = isPI ? { role: 'pi', programs: piA.programs.join(', ') } : me;
     // A Program Incharge may only see faculty/subjects and allot subjects of their own programmes
     if (isPI && !(
       (method === 'GET' && ['/admin/stats', '/admin/faculty', '/admin/subjects', '/admin/appointments'].indexOf(path) >= 0) ||
@@ -752,7 +768,8 @@ function route(method, path, b, query, token, dept) {
       return { ok: true, temporary_password: temp };
     }
 
-    // department admin (or super admin with a department chosen): manage Program Incharges
+    // department admin (or super admin with a department chosen): give / remove the Program Incharge role.
+    // A Program Incharge registers like any user; once approved in this department the admin gives the role here.
     if (path === '/admin/pis' || /^\/admin\/pis\/\d+/.test(path)) {
       if (me.role !== 'admin') fail('Not allowed', 403);
       const deptProgs = () => [...new Set(deptSubjects().map((s2) => s2.program).filter(Boolean))];
@@ -762,39 +779,46 @@ function route(method, path, b, query, token, dept) {
         list.forEach((p) => { if (!known.some((k) => k.toLowerCase() === p.toLowerCase())) fail('Unknown programme "' + p + '". Add its subjects in Subject List first.'); });
         return list.map((p) => known.find((k) => k.toLowerCase() === p.toLowerCase())).join(', ');
       };
-      const piRow = (u) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone || '', programs: progList(u.programs), active: u.status === 'approved',
-        must_change: u.must_change === 'TRUE', created_by: u.created_by || '', created_at: u.created_at,
-        allocations: rows('Appointments').map(apptView).filter((a) => inD(a.dept) && a.updated_by === u.email && a.status !== 'revoked').length });
-      const myPi = (id) => { const u = byId('Users', id); if (!u || u.role !== 'pi' || u.dept !== D) fail('Not found', 404); return u; };
-      if (path === '/admin/pis' && method === 'GET') return { pis: rows('Users').filter((u) => u.role === 'pi' && u.dept === D).map(piRow), programs: deptProgs().sort() };
-      if (path === '/admin/pis' && method === 'POST') {
-        const name = txt(b.name, 100, 'Name', true), email = txt(b.email, 120, 'E-mail', true).toLowerCase();
-        if (!EMAIL_RE.test(email)) fail('Enter a valid e-mail');
-        if (rows('Users').some((u) => u.email === email)) fail('An account with this e-mail already exists. Use a different e-mail for the Program Incharge login.');
-        const programs = cleanProgs(b.programs);
-        const phone = String(b.phone || '').replace(/[\s-]/g, '');
-        if (phone && !/^[6-9][0-9]{9}$/.test(phone)) fail('Enter a valid 10-digit mobile number');
-        const temp = tempPassword(), salt = Utilities.getUuid();
-        insert('Users', { name, email, phone, password_hash: hashPw(temp, salt), salt, role: 'pi', status: 'approved', reset_requested: 'FALSE',
-          created_at: now(), dept: D, must_change: 'TRUE', token_version: 0, programs, created_by: me.email });
-        audit(me, 'pi_created', email + ' → ' + D + ' [' + (programs || 'all programmes') + ']');
-        return { ok: true, temporary_password: temp };
+      const allotted = (email) => rows('Appointments').map(apptView).filter((a) => inD(a.dept) && a.updated_by === email && a.status !== 'revoked').length;
+      if (path === '/admin/pis' && method === 'GET') {
+        const pis = rows('Memberships').filter((mb) => inD(mb.dept) && mb.pi === 'TRUE').map((mb) => {
+          const u = byId('Users', mb.user_id) || {};
+          return { id: u.id, name: u.name, email: u.email, uvfin: u.uvfin || '', programs: progList(mb.pi_programs), active: mb.status === 'approved' && mb.active !== 'FALSE',
+            given_by: mb.pi_by || '', given_at: mb.pi_at || '', allocations: allotted(u.email), legacy: false };
+        }).concat(rows('Users').filter((u) => u.role === 'pi' && u.dept === D).map((u) => ({ id: u.id, name: u.name, email: u.email, uvfin: '', programs: progList(u.programs),
+          active: u.status === 'approved', given_by: u.created_by || '', given_at: u.created_at, allocations: allotted(u.email), legacy: true })));
+        return { pis, programs: deptProgs().sort() };
       }
       if ((x = m(/^\/admin\/pis\/(\d+)$/)) && method === 'PATCH') {
-        const u = myPi(x[1]), patch = {};
-        if (b.programs !== undefined) patch.programs = cleanProgs(b.programs);
-        if (b.name !== undefined) patch.name = txt(b.name, 100, 'Name', true);
-        if (b.active !== undefined) {
-          const on = b.active === true || b.active === 'true';
-          patch.status = on ? 'approved' : 'rejected';
-          if (!on) patch.token_version = (u.token_version || 0) + 1; // signs them out now
+        const u = byId('Users', x[1]);
+        if (u && u.role === 'pi' && u.dept === D) { // older separate PI login: enable / disable / programmes only
+          const patch = {};
+          if (b.programs !== undefined) patch.programs = cleanProgs(b.programs);
+          if (b.active !== undefined || b.pi === false) {
+            const on = b.pi === false ? false : (b.active === true || b.active === 'true');
+            patch.status = on ? 'approved' : 'rejected';
+            if (!on) patch.token_version = (u.token_version || 0) + 1;
+          }
+          update('Users', u, patch);
+          audit(me, 'pi_updated', u.email + ' ' + JSON.stringify(patch).slice(0, 200));
+          return { ok: true };
         }
-        update('Users', u, patch);
-        audit(me, 'pi_updated', u.email + ' ' + JSON.stringify(patch).slice(0, 200));
+        if (!u || u.role !== 'faculty') fail('Not found', 404);
+        const mb = membership(u.id, D);
+        if (!mb) fail('This user is not registered in ' + D + '. They must register (or sign in under ' + D + ') first.', 404);
+        const give = b.pi === undefined ? mb.pi === 'TRUE' : (b.pi === true || b.pi === 'true');
+        if (give && mb.status !== 'approved') fail('Approve this user in ' + D + ' (Faculty Management) before giving the Program Incharge role.');
+        const patch = { pi: give ? 'TRUE' : 'FALSE', pi_by: me.name + ' (' + me.email + ')', pi_at: now() };
+        if (b.programs !== undefined) patch.pi_programs = cleanProgs(b.programs);
+        if (!give) patch.pi_programs = '';
+        update('Memberships', mb, patch);
+        const progs = patch.pi_programs !== undefined ? patch.pi_programs : mb.pi_programs;
+        audit(me, give ? 'pi_role_given' : 'pi_role_removed', u.email + ' in ' + D + (give ? ' [' + (progs || 'all programmes') + ']' : ''));
         return { ok: true };
       }
       if ((x = m(/^\/admin\/pis\/(\d+)\/reset-password$/)) && method === 'POST') {
-        const u = myPi(x[1]);
+        const u = byId('Users', x[1]);
+        if (!u || u.role !== 'pi' || u.dept !== D) fail('Use Faculty Management to reset this user\'s password.', 404);
         const temp = tempPassword();
         setPassword(u, temp, true);
         audit(me, 'pi_password_reset', u.email);
@@ -806,13 +830,13 @@ function route(method, path, b, query, token, dept) {
     const isActive = (u) => u._mb.active !== 'FALSE';
     const facRow = (u) => Object.assign(clean(u), { _mb: undefined, pan: mask(u.pan), account_no: mask(u.account_no), aadhaar: mask(u.aadhaar),
       profile_missing: profileMissing(u), reset_requested: u.reset_requested === 'TRUE', active: isActive(u),
-      active_by: u._mb.active_by || '', decided_by: u._mb.decided_by || '' });
+      active_by: u._mb.active_by || '', decided_by: u._mb.decided_by || '', pi: u._mb.pi === 'TRUE', pi_programs: progList(u._mb.pi_programs) });
 
     if (path === '/admin/stats' && isPI) {
-      const ap = deptAppts().filter((a) => inScope(me, a.program));
-      return { pi: true, programs: progList(me.programs), session: currentSession(),
+      const ap = deptAppts().filter((a) => inScope(scope, a.program));
+      return { pi: true, programs: piA.programs, session: currentSession(),
         faculty: faculty().filter((u) => u.status === 'approved' && isActive(u)).length,
-        subjects: deptSubjects().filter((s2) => inScope(me, s2.program)).length,
+        subjects: deptSubjects().filter((s2) => inScope(scope, s2.program)).length,
         active_appointments: ap.filter((a) => a.status === 'accepted').length,
         by_me: ap.filter((a) => a.status === 'accepted' && a.updated_by === me.email).length };
     }
@@ -899,7 +923,7 @@ function route(method, path, b, query, token, dept) {
     }
 
     // ---- subject list (catalogue) ----
-    if (path === '/admin/subjects' && method === 'GET') return deptSubjects().filter((s2) => inScope(me, s2.program)).map(clean)
+    if (path === '/admin/subjects' && method === 'GET') return deptSubjects().filter((s2) => inScope(scope, s2.program)).map(clean)
       .sort((p, q) => (p.program + ' ' + String(p.semester).padStart(3, '0') + p.code).localeCompare(q.program + ' ' + String(q.semester).padStart(3, '0') + q.code));
     const addSubject = (code, sname, program, sem) => {
       code = txt(code, 20, 'Code', true).toUpperCase(); program = txt(program, 80, 'Programme', true);
@@ -942,7 +966,7 @@ function route(method, path, b, query, token, dept) {
       if (SECTIONS.indexOf(section) < 0) fail('Invalid section');
       return { type, rate_per_hour: rate, section };
     };
-    if (path === '/admin/appointments' && method === 'GET') return deptAppts().filter((a) => inScope(me, a.program)).sort(desc('created_at')).map(clean);
+    if (path === '/admin/appointments' && method === 'GET') return deptAppts().filter((a) => inScope(scope, a.program)).sort(desc('created_at')).map(clean);
     if (path === '/admin/appointments' && method === 'POST') {
       if (!b.faculty_id || !b.subject_id) fail('Choose the faculty member and subject');
       const session = String(b.session || currentSession());
@@ -953,7 +977,7 @@ function route(method, path, b, query, token, dept) {
       if (!isActive(f)) fail('This faculty member is disabled in ' + D);
       const sb = byId('Subjects', b.subject_id);
       if (!sb || !inD(sb.dept)) fail('Subject not found');
-      if (!inScope(me, sb.program)) fail('You can allot subjects only for your programmes (' + progList(me.programs).join(', ') + ').', 403);
+      if (!inScope(scope, sb.program)) fail('You can allot subjects only for your programmes (' + piA.programs.join(', ') + ').', 403);
       if (rows('Appointments').some((a) => a.faculty_id === f.id && a.subject_id === sb.id && a.session === session && (a.section || '') === fx.section && a.status !== 'revoked'))
         fail('This subject is already allocated to this faculty member for the session');
       const id = nextId('Appointments');
@@ -963,7 +987,7 @@ function route(method, path, b, query, token, dept) {
       return { ok: true, id };
     }
     if ((x = m(/^\/admin\/appointments\/(\d+)$/)) && method === 'PATCH') {
-      const a = byId('Appointments', x[1]); if (!a || !inD(apptView(a).dept) || !inScope(me, apptView(a).program)) fail('Not found', 404);
+      const a = byId('Appointments', x[1]); if (!a || !inD(apptView(a).dept) || !inScope(scope, apptView(a).program)) fail('Not found', 404);
       if (b.status) {
         if (['accepted', 'revoked', 'completed'].indexOf(b.status) < 0) fail('Invalid status');
         update('Appointments', a, { status: b.status, updated_by: me.email });
