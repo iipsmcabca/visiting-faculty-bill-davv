@@ -409,3 +409,12 @@ ul.plain { margin: 0 0 8px 18px; font-size: 13.5px; line-height: 1.7; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid #f3c9a6; border-radius: 999px; background: #fff7f0; cursor: pointer; font-weight: 500; }
 .chip input { width: auto; margin: 0; accent-color: #e8590c; }
 .side .side-sep { margin-top: 14px; padding-top: 12px; border-top: 1px solid #f3d6bf; }
+
+/* v11: registration type */
+.kind-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 6px 0 14px; }
+.kind-opt { display: flex; gap: 10px; align-items: flex-start; padding: 14px; border: 1.5px solid #f3c9a6; border-radius: 12px; background: #fff9f4; cursor: pointer; }
+.kind-opt input { width: auto; margin-top: 3px; accent-color: #e8590c; }
+.kind-opt span { display: flex; flex-direction: column; gap: 4px; }
+.kind-opt small { color: #7a5a44; font-weight: 400; line-height: 1.35; }
+.kind-opt:has(input:checked) { border-color: #e8590c; background: #fff1e6; box-shadow: 0 0 0 3px rgba(232,89,12,.12); }
+@media (max-width: 640px) { .kind-pick { grid-template-columns: 1fr; } }

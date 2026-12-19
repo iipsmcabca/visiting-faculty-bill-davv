@@ -15,7 +15,7 @@
 const ADMIN_EMAIL = 'iipsmcabca@gmail.com'; // main (super) administrator
 const ADMIN_PASSWORD = ''; // set only while running setup(), then clear it again (never commit a real password)
 const DEPTS = ['IIPS', 'IMS', 'SATHM', 'SOE']; // department codes (must match the website's list)
-const SCHEMA_VERSION = '9';
+const SCHEMA_VERSION = '10';
 const SESSION_HOURS = 12;
 const SITE_URL = 'https://iipsmcabca.github.io/visiting-faculty-bill-davv/'; // used in password-reset e-mails
 const RESET_MINUTES = 30;
@@ -24,7 +24,8 @@ const TABLES = {
   Users: ['id', 'name', 'email', 'password_hash', 'salt', 'role', 'status', 'reset_requested', 'created_at',
     'phone', 'designation', 'organization', 'qualification', 'specialization', 'experience_years', 'address',
     'pan', 'bank_name', 'account_no', 'ifsc', 'updated_at', 'dept', 'must_change', 'token_version', 'aadhaar', 'uvfin', 'tds_percent',
-    'programs', 'created_by'], // programs: Program Incharge (role 'pi') scope, comma separated; empty = all programmes
+    'programs', 'created_by', // programs: Program Incharge (role 'pi') scope, comma separated; empty = all programmes
+    'kind'], // kind = 'staff': registered as Program Incharge / staff – no bill details, never allotted subjects or billed
   Subjects: ['id', 'code', 'name', 'program', 'semester', 'created_at', 'dept'],
   // new columns are always added at the END so existing rows stay aligned
   Appointments: ['id', 'faculty_id', 'subject_id', 'session', 'rate_per_lecture', 'max_lectures', 'letter_no', 'status', 'created_at',
@@ -343,7 +344,7 @@ function piAccess(u, D) {
   const mb = membership(u.id, D);
   return mb && mb.status === 'approved' && mb.active !== 'FALSE' && mb.pi === 'TRUE' ? { programs: progList(mb.pi_programs) } : null;
 }
-function withPi(u, D) { const p = pub(u), a = piAccess(u, D); if (u.role === 'faculty') { p.pi = !!a; p.programs = a ? a.programs : []; } return p; }
+function withPi(u, D) { const p = pub(u), a = piAccess(u, D); if (u.role === 'faculty') { p.pi = !!a; p.programs = a ? a.programs : []; p.kind = u.kind || ''; } return p; }
 function requestJoin(u, dept) {
   const mb = membership(u.id, dept);
   if (mb) return mb.status;
@@ -470,7 +471,8 @@ function billDetails(b) {
   return d;
 }
 const REQUIRED_ON_BILL = { bank_name: 'Bank name', phone: 'Mobile', address: 'Address', qualification: 'Qualification', designation: 'Designation', pan: 'PAN', aadhaar: 'Aadhaar', account_no: 'Account number', ifsc: 'IFSC' };
-function profileMissing(u) { return Object.keys(REQUIRED_ON_BILL).filter((k) => !String(u[k] || '').trim()).map((k) => REQUIRED_ON_BILL[k]); }
+function isStaff(u) { return !!u && u.kind === 'staff'; }
+function profileMissing(u) { if (isStaff(u)) return []; return Object.keys(REQUIRED_ON_BILL).filter((k) => !String(u[k] || '').trim()).map((k) => REQUIRED_ON_BILL[k]); }
 
 // Records one class. Faculty entries wait for verification; entries made by the office are verified at once.
 function addLecture(a, b, actor, status) {
@@ -496,6 +498,7 @@ function addLecture(a, b, actor, status) {
 
 // One bill per faculty member, department and month, from that month's verified, unbilled classes
 function generateBill(f, month, D, actor) {
+  if (isStaff(f)) fail('This is a Program Incharge / staff account. It does not claim honorarium bills.');
   if (!monthOk(month)) fail('Choose a month');
   const miss = profileMissing(f);
   if (miss.length) fail(f.name + "'s profile is incomplete (" + miss.join(', ') + '). It must be completed in My Profile before the bill is generated.');
@@ -532,10 +535,17 @@ function route(method, path, b, query, token, dept) {
     requireStrong(b.password, email);
     if (limitHit('reg:' + email, 5, 3600)) fail('Too many attempts. Try again later.', 429);
     if (rows('Users').some((u) => u.email === email)) fail('You already have an account. Sign in under ' + dept + ' with it – a request to teach in ' + dept + ' will be sent to its administrator.');
-    const det = billDetails(b);
+    const staff = b.kind === 'staff';
+    let det;
+    if (staff) { // Program Incharge / staff: no PAN, Aadhaar or bank details
+      det = { name: txt(b.name, 100, 'Full name', true), kind: 'staff',
+        designation: txt(b.designation, 100, 'Designation', true), organization: txt(b.organization, 150, 'Organization') };
+      det.phone = String(b.phone || '').replace(/[\s-]/g, '').replace(/^(\+91|0)/, '');
+      if (!/^[6-9][0-9]{9}$/.test(det.phone)) fail('Enter a valid 10-digit mobile number');
+    } else det = billDetails(b);
     if (b.declaration !== 'on' && b.declaration !== true) fail('Please confirm that your details are correct');
-    if (rows('Users').some((u) => u.pan === det.pan)) fail('This PAN is already registered. Sign in with your existing account.');
-    if (rows('Users').some((u) => u.aadhaar === det.aadhaar)) fail('This Aadhaar number is already registered. Sign in with your existing account.');
+    if (!staff && rows('Users').some((u) => u.pan === det.pan)) fail('This PAN is already registered. Sign in with your existing account.');
+    if (!staff && rows('Users').some((u) => u.aadhaar === det.aadhaar)) fail('This Aadhaar number is already registered. Sign in with your existing account.');
     const salt = Utilities.getUuid();
     const nu = insert('Users', Object.assign(det, { name, email, password_hash: hashPw(b.password, salt), salt, role: 'faculty', status: 'approved',
       reset_requested: 'FALSE', created_at: now(), updated_at: now(), dept, must_change: 'FALSE', token_version: 0 }));
@@ -685,7 +695,7 @@ function route(method, path, b, query, token, dept) {
         pending_offers: ap.filter((a) => a.status === 'offered').length,
         lectures: rows('Lectures').filter((l) => ids.includes(l.appointment_id)).length,
         hours_this_month: rows('Lectures').filter((l) => ids.includes(l.appointment_id) && String(l.lecture_date).slice(0, 7) === today().slice(0, 7) && l.status !== 'rejected').reduce((t, l) => t + Number(l.hours || 0), 0),
-        uvfin: me.uvfin || '',
+        uvfin: me.uvfin || '', kind: me.kind || '',
         paid: rows('Bills').filter((bl) => bl.faculty_id === me.id && billDept(bl) === D && bl.status === 'paid').reduce((s, bl) => s + bl.total_amount, 0),
       };
     }
@@ -835,7 +845,7 @@ function route(method, path, b, query, token, dept) {
     if (path === '/admin/stats' && isPI) {
       const ap = deptAppts().filter((a) => inScope(scope, a.program));
       return { pi: true, programs: piA.programs, session: currentSession(),
-        faculty: faculty().filter((u) => u.status === 'approved' && isActive(u)).length,
+        faculty: faculty().filter((u) => u.status === 'approved' && isActive(u) && !isStaff(u)).length,
         subjects: deptSubjects().filter((s2) => inScope(scope, s2.program)).length,
         active_appointments: ap.filter((a) => a.status === 'accepted').length,
         by_me: ap.filter((a) => a.status === 'accepted' && a.updated_by === me.email).length };
@@ -856,7 +866,7 @@ function route(method, path, b, query, token, dept) {
       };
     }
     if (path === '/admin/faculty' && method === 'GET' && isPI) {
-      return faculty().filter((u) => u.status === 'approved' && isActive(u)).sort((p, q) => String(p.name).localeCompare(String(q.name)))
+      return faculty().filter((u) => u.status === 'approved' && isActive(u) && !isStaff(u)).sort((p, q) => String(p.name).localeCompare(String(q.name)))
         .map((u) => ({ id: u.id, name: u.name, email: u.email, uvfin: u.uvfin || '', qualification: u.qualification || '', designation: u.designation || '', status: 'approved', active: true }));
     }
     if (path === '/admin/faculty' && method === 'GET') {
@@ -975,6 +985,7 @@ function route(method, path, b, query, token, dept) {
       const f = deptFac(b.faculty_id);
       if (f.status !== 'approved') fail('The faculty member must be approved in ' + D + ' first');
       if (!isActive(f)) fail('This faculty member is disabled in ' + D);
+      if (isStaff(f)) fail(f.name + ' registered as Program Incharge / staff (no bill details), so subjects cannot be allotted to this account.');
       const sb = byId('Subjects', b.subject_id);
       if (!sb || !inD(sb.dept)) fail('Subject not found');
       if (!inScope(scope, sb.program)) fail('You can allot subjects only for your programmes (' + piA.programs.join(', ') + ').', 403);

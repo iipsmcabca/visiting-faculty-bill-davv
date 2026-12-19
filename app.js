@@ -339,25 +339,49 @@ function billDetailsForm(p = {}) {
 }
 
 function register() {
-  app.innerHTML = `<div class="auth-wrap"><h1>Visiting Faculty Registration</h1>
+  app.innerHTML = `<div class="auth-wrap"><h1>Registration</h1>
     <div class="auth-card wide"><h2>Create Your Account</h2><p class="sub">Department: <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)} &nbsp;<a href="#/">Change</a></p><p class="sub">Your account becomes active after the ${esc(DEPT)} administrator approves it.</p>
-      <p class="sub">These details are filled <b>once</b> and printed on every bill (Annexure-IV). You can update them later in My Profile.</p>
       <form id="f">
+        <div class="form-sec">I am registering as</div>
+        <div class="kind-pick">
+          <label class="kind-opt"><input type="radio" name="kind" value="" checked><span><b>Visiting Faculty</b><small>I teach and claim honorarium bills. Bank, PAN and Aadhaar details are needed for the bill.</small></span></label>
+          <label class="kind-opt"><input type="radio" name="kind" value="staff"><span><b>Program Incharge / Staff</b><small>I only allot subjects to faculty. No bank, PAN or Aadhaar needed. The administrator gives the Program Incharge role after approval.</small></span></label>
+        </div>
         <div class="form-sec"><span class="form-sec-no">0</span>Login details</div>
         <div class="grid2">
           <div class="field"><label>E-mail *</label><input name="email" type="email" maxlength="120" required></div>
           <div class="field"><label>Password *</label><input name="password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required><small class="muted">${PW_HINT}</small></div>
         </div>
-        ${billDetailsForm()}
-        <label class="declare"><input type="checkbox" name="declaration" required> I confirm that the above details are correct and belong to me. I understand they will be used for my remuneration bills and payments.</label>
+        <div id="facPart"><p class="sub">These details are filled <b>once</b> and printed on every bill (Annexure-IV). You can update them later in My Profile.</p>${billDetailsForm()}</div>
+        <div id="staffPart" hidden>
+          <div class="form-sec"><span class="form-sec-no">1</span>Your details</div>
+          <div class="grid2">
+            <div class="field"><label>Full name *</label><input name="name" maxlength="100" required></div>
+            <div class="field"><label>Mobile No. *</label><input name="phone" inputmode="numeric" maxlength="13" required placeholder="10-digit mobile"></div>
+            <div class="field"><label>Designation *</label><input name="designation" maxlength="100" required placeholder="e.g. Associate Professor"></div>
+            <div class="field"><label>Department / Organization</label><input name="organization" maxlength="150" placeholder="e.g. IIPS, DAVV"></div>
+          </div>
+        </div>
+        <label class="declare"><input type="checkbox" name="declaration" required> <span id="declTxt">I confirm that the above details are correct and belong to me. I understand they will be used for my remuneration bills and payments.</span></label>
         <button class="btn block">Register</button>
       </form>
       <div class="center"><a class="small-link" href="#/login">Already registered? Sign in</a></div>
     </div></div>`;
+  const setKind = () => {
+    const staff = $('#f').querySelector('input[name=kind]:checked').value === 'staff';
+    $('#facPart').hidden = staff; $('#staffPart').hidden = !staff;
+    // hidden fields are disabled so they are neither required nor sent
+    $$('#facPart input, #facPart select, #facPart textarea').forEach((i) => { i.disabled = staff; });
+    $$('#staffPart input').forEach((i) => { i.disabled = !staff; });
+    $('#declTxt').textContent = staff ? 'I confirm that the above details are correct and belong to me.'
+      : 'I confirm that the above details are correct and belong to me. I understand they will be used for my remuneration bills and payments.';
+  };
+  $$('#f input[name=kind]').forEach((r) => (r.onchange = setKind));
+  setKind();
   $('#f').onsubmit = async (e) => {
     e.preventDefault();
     const fd = formData(e.target);
-    const why = pwProblem(fd.password, fd.email) || billDetailsProblem(fd);
+    const why = pwProblem(fd.password, fd.email) || (fd.kind === 'staff' ? '' : billDetailsProblem(fd));
     if (why) return toast(why, true);
     const r = await run(() => api('/auth/register', { method: 'POST', body: fd }));
     app.innerHTML = `<div class="auth-wrap"><div class="auth-card center"><h2>Registration submitted</h2><p class="sub">${esc(r.message)}</p><a class="btn" href="#/login">Go to Sign In</a></div></div>`;
@@ -382,16 +406,18 @@ const MENUS = {
   admin: [['dashboard', 'Dashboard'], ['faculty', 'Faculty Management'], ['subjects', 'Subject List'], ['appointments', 'Subject Allocation'], ['attendance', 'Attendance Records'],
     ['lectures', 'Verify Attendance'], ['bills', 'Bill Generation'], ['summary', 'Monthly Summary'], ['pis', 'Program Incharges'], ['password', 'Change Password']],
   pi: [['dashboard', 'Dashboard'], ['appointments', 'Subject Allocation'], ['subjects', 'Subject List'], ['password', 'Change Password']],
+  staff: [['dashboard', 'Dashboard'], ['password', 'Change Password']],
 };
+const isStaffAcct = () => !!session && session.user.role === 'faculty' && session.user.kind === 'staff';
 const PI_PAGES = MENUS.pi.map((m) => m[0]);
 function shell(active, inner) {
   const role = session.user.role, p = role === 'faculty' ? 'f' : 'a';
-  let menu = session.user.must_change ? [['password', 'Change Password']] : MENUS[role].concat(session.user.super ? [['admins', 'Department Admins']] : []);
+  let menu = session.user.must_change ? [['password', 'Change Password']] : MENUS[isStaffAcct() ? 'staff' : role].concat(session.user.super ? [['admins', 'Department Admins']] : []);
   menu = menu.map(([k, l]) => [k, l, p]);
   // a registered user who was given the Program Incharge role in this department gets the PI pages too
   const facPI = role === 'faculty' && isPI() && !session.user.must_change;
   if (facPI) menu = menu.concat([['-', 'Program Incharge'], ['dashboard', 'PI Dashboard', 'a'], ['appointments', 'Allot Subjects', 'a'], ['subjects', 'Programme Subjects', 'a']]);
-  const label = (session.user.super ? 'Super Admin' : role === 'admin' ? 'Department Admin' : role === 'pi' || facPI ? 'Program Incharge' : 'Visiting Faculty') + ' · ' + DEPT;
+  const label = (session.user.super ? 'Super Admin' : role === 'admin' ? 'Department Admin' : role === 'pi' || facPI ? 'Program Incharge' : isStaffAcct() ? 'Staff' : 'Visiting Faculty') + ' · ' + DEPT;
   const here = location.hash.replace(/^#\/?/, '').split('/').slice(0, 2).join('/');
   app.innerHTML = `<div class="shell"><aside class="side"><div class="role">${esc(label)}</div>
     ${menu.map(([k, l, pp]) => k === '-' ? `<div class="role side-sep">${esc(l)}</div>` : `<a href="#/${pp}/${k}" class="${pp + '/' + k === here || (!here.includes('/') && k === active) ? 'active' : ''}">${l}</a>`).join('')}
@@ -492,7 +518,27 @@ const statCards = (t) => `<div class="stats three"><div class="stat"><div class=
 
 // ===== faculty pages =====
 const F = {};
+// Program Incharge / staff account: no teaching pages, only the PI pages once the role is given
+async function staffDashboard() {
+  const c = shell('dashboard');
+  const info = await api('/my/departments');
+  const mine = info.departments, others = Object.keys(DEPTS).filter((k) => !mine.some((x) => x.dept === k));
+  const progs = session.user.programs && session.user.programs.length ? session.user.programs.join(', ') : 'all programmes';
+  c.innerHTML = `<div class="page-head"><div><h2>Welcome, ${esc(session.user.name)}</h2><p class="muted">Program Incharge / staff account · ${esc(DEPT)} – ${esc(DEPTS[DEPT].name)}</p></div></div>
+    ${isPI() ? `<div class="notice" style="margin:0 0 18px"><div class="cal" aria-hidden="true"><i>ROLE</i><b>PI</b></div><div><h3>You are Program Incharge in ${esc(DEPT)}</h3>
+      <p>Programmes: <strong>${esc(progs)}</strong>. <a href="#/a/appointments">Allot subjects to faculty →</a></p></div></div>`
+      : `<div class="notice" style="margin:0 0 18px"><div class="cal" aria-hidden="true"><i>WAIT</i><b>…</b></div><div><h3>Waiting for the Program Incharge role</h3>
+      <p>Your account is approved in ${esc(DEPT)}. The ${esc(DEPT)} administrator will give you the Program Incharge role; after that, sign in again to see the allotment pages.</p></div></div>`}
+    <div class="panel"><h3>My departments</h3><div class="dept-tabs">
+      ${mine.map((x) => `<button class="dept-tab ${x.dept === DEPT ? 'on' : ''}" data-sw="${x.dept}" ${x.status !== 'approved' ? 'disabled' : ''}>
+        <b>${esc(x.dept)}</b> ${x.status === 'approved' ? (x.dept === DEPT ? '<span class="muted">(viewing)</span>' : (x.pi ? '<span class="muted">PI · switch →</span>' : '<span class="muted">switch →</span>')) : badge(x.status)}</button>`).join('')}
+      ${others.length ? `<select id="joinSel"><option value="">+ Request access to another department…</option>${others.map((k) => `<option value="${k}">${k} – ${esc(DEPTS[k].name)}</option>`).join('')}</select>` : ''}
+    </div></div>`;
+  $$('[data-sw]').forEach((b) => (b.onclick = () => { if (b.dataset.sw !== DEPT) switchDept(b.dataset.sw); }));
+  if ($('#joinSel')) $('#joinSel').onchange = (e) => { if (e.target.value) switchDept(e.target.value); };
+}
 F.dashboard = async () => {
+  if (isStaffAcct()) return staffDashboard();
   const c = shell('dashboard');
   const [s, appts, info] = await Promise.all([api('/my/stats'), api('/my/appointments'), api('/my/departments')]);
   const mine = info.departments, others = Object.keys(DEPTS).filter((k) => !mine.some((x) => x.dept === k));
@@ -661,7 +707,7 @@ async function facultyProfile(id, after) {
     <h4>Assign UVFIN</h4><form id="uvf" class="inline-form"><div class="field"><input name="uvfin" value="${esc(f.uvfin || '')}" maxlength="20" placeholder="Leave empty to create one automatically" style="text-transform:uppercase"></div><button class="btn sm">Assign UVFIN</button></form>
     <div class="sheet-actions">
       <button class="btn sm ${f.active ? 'danger' : 'ok'}" id="pAct">${f.active ? 'Disable Faculty' : 'Enable Faculty'}</button>
-      ${f.status === 'approved' ? `<a class="btn sm ghost" href="#/a/appointments" id="pAlloc">Allocate Subject</a>` : `<button class="btn sm ok" id="pApprove">Approve</button>`}
+      ${f.status !== 'approved' ? `<button class="btn sm ok" id="pApprove">Approve</button>` : f.kind === 'staff' ? '<a class="btn sm ghost" href="#/a/pis">Give PI role</a>' : `<a class="btn sm ghost" href="#/a/appointments" id="pAlloc">Allocate Subject</a>`}
       <button class="btn sm ghost" id="pEdit">Edit details</button><button class="btn sm ghost" id="pReset">Reset password</button>
     </div>`, true);
   $('#pRev', dlg).onclick = async () => { const r = await run(() => api(`/admin/faculty/${id}/reveal`)); $('#pAcct', dlg).textContent = r.account_no || ''; $('#pPan', dlg).textContent = r.pan || ''; $('#pAad', dlg).textContent = r.aadhaar || ''; $('#pRev', dlg).remove(); };
@@ -700,10 +746,10 @@ A.faculty = async () => {
       <button class="btn sm">Filter</button></form>
     <div class="panel">${table(['UVFIN', 'Faculty Name', 'Qualification', 'Status', 'Allocate Subject', 'Actions'],
     rows.map((f) => `<tr><td>${f.uvfin ? esc(f.uvfin) : '<span class="badge pending">Pending</span>'}</td>
-      <td><b>${esc(f.name)}</b><br><span class="muted">${esc(f.email)}</span>${f.reset_requested ? '<br><span class="badge pending">reset requested</span>' : ''}${f.other_depts ? `<br><span class="muted">Also in ${esc(f.other_depts)}</span>` : ''}${f.pi ? `<br><span class="badge completed">Program Incharge${f.pi_programs.length ? ' · ' + esc(f.pi_programs.join(', ')) : ''}</span>` : ''}</td>
+      <td><b>${esc(f.name)}</b><br><span class="muted">${esc(f.email)}</span>${f.reset_requested ? '<br><span class="badge pending">reset requested</span>' : ''}${f.other_depts ? `<br><span class="muted">Also in ${esc(f.other_depts)}</span>` : ''}${f.kind === 'staff' ? '<br><span class="badge pending">PI / staff account</span>' : ''}${f.pi ? `<br><span class="badge completed">Program Incharge${f.pi_programs.length ? ' · ' + esc(f.pi_programs.join(', ')) : ''}</span>` : ''}</td>
       <td>${esc(f.qualification || '')}</td>
       <td>${f.status !== 'approved' ? badge(f.status) : f.active ? '<span class="badge approved">Active</span>' : '<span class="badge rejected">Inactive</span>'}${f.active_by ? `<br><span class="muted small">${f.active ? 'Enabled' : 'Disabled'} by ${esc(f.active_by)}</span>` : ''}</td>
-      <td>${f.status === 'approved' && f.active ? `<button class="btn sm ok" data-alloc="${f.id}">Allocate Subject</button>` : ''}</td>
+      <td>${f.status === 'approved' && f.active && f.kind !== 'staff' ? `<button class="btn sm ok" data-alloc="${f.id}">Allocate Subject</button>` : ''}</td>
       <td class="actions"><button class="btn sm ghost" data-view="${f.id}">View</button>
         ${f.status === 'pending' ? `<button class="btn sm ok" data-ok="${f.id}">Approve</button><button class="btn sm ghost" data-no="${f.id}">Reject</button>` : ''}
         ${f.status === 'rejected' ? `<button class="btn sm ghost" data-ok="${f.id}">Approve</button>` : ''}
@@ -758,7 +804,8 @@ A.subjects = async () => {
 let ALLOC_SHOW_ALL = true;
 A.appointments = async () => {
   const c = shell('appointments');
-  const [rows, fac, subs] = await Promise.all([api('/admin/appointments'), api('/admin/faculty?status=approved&active=active'), api('/admin/subjects')]);
+  const [rows, fac0, subs] = await Promise.all([api('/admin/appointments'), api('/admin/faculty?status=approved&active=active'), api('/admin/subjects')]);
+  const fac = fac0.filter((f) => f.kind !== 'staff'); // PI / staff accounts are not allotted subjects
   const progs = [...new Set(subs.map((s) => s.program))];
   const pre = ALLOC_FAC; ALLOC_FAC = null;
   const shown = rows.filter((a) => (ALLOC_SHOW_ALL || !pre || String(a.faculty_id) === String(pre)));
@@ -1188,6 +1235,7 @@ async function route() {
     if (p0 === 'letter') return await letterView(p1);
     if (p0 === 'a' && session.user.role === 'admin' && A[p1]) return await A[p1]();
     if (p0 === 'a' && isPI() && PI_PAGES.includes(p1) && A[p1]) return await A[p1]();
+    if (p0 === 'f' && isStaffAcct() && !['dashboard', 'password'].includes(p1)) { location.hash = '#/f/dashboard'; return; }
     if (p0 === 'f' && session.user.role === 'faculty' && F[p1]) return await F[p1]();
     location.hash = home();
   } catch (e) {
