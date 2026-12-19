@@ -316,11 +316,7 @@ const SALUTATIONS = ['', 'Dr.', 'Prof.', 'Mr.', 'Ms.', 'Mrs.', 'CA.'];
 // Title + name, without doubling a title that is already part of the name ("Dr. Asha" + "Dr.")
 const fullName = (p) => { const n = String(p.faculty_name || p.name || ''), t = p.salutation || '';
   return t && !n.toLowerCase().startsWith(t.toLowerCase().replace('.', '')) ? t + ' ' + n : n; };
-// Split a title typed into the name ("Dr. Asha") into the Title box when the profile has none yet
-const splitTitle = (p) => { if (p.salutation) return p; const m = /^(dr|prof|mr|mrs|ms|ca)\.?\s+(.+)$/i.exec(String(p.name || ''));
-  if (!m) return p; const t = SALUTATIONS.find((x) => x.toLowerCase() === m[1].toLowerCase() + '.'); return Object.assign({}, p, { salutation: t, name: m[2] }); };
-function billDetailsForm(p0 = {}) {
-  const p = splitTitle(p0);
+function billDetailsForm(p = {}) {
   const v = (k) => esc(p[k] || '');
   return `
     <div class="form-sec"><span class="form-sec-no">1</span>Personal details <small>as they should appear on your bill</small></div>
