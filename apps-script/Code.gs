@@ -129,7 +129,7 @@ function updateSuperAdminEmail() {
 }
 
 // ================= HTTP entry =================
-function doGet() { return json({ ok: true, service: 'VFMS' }); }
+function doGet() { return json({ ok: true, service: 'VFMS', schema: SCHEMA_VERSION }); }
 
 function doPost(e) {
   let req;
