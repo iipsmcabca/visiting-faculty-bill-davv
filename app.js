@@ -57,7 +57,9 @@ function pwProblem(pw, email) {
   if (local.length >= 4 && pw.toLowerCase().includes(local)) return 'Password must not contain your e-mail name';
   return '';
 }
-const home = () => (session.user.must_change ? (session.user.role === 'admin' ? '#/a/password' : '#/f/password') : session.user.role === 'admin' ? '#/a/dashboard' : '#/f/dashboard');
+const isStaff = () => !!session && (session.user.role === 'admin' || session.user.role === 'pi');
+const isPI = () => !!session && session.user.role === 'pi';
+const home = () => (session.user.must_change ? (isStaff() ? '#/a/password' : '#/f/password') : isStaff() ? '#/a/dashboard' : '#/f/dashboard');
 
 function toast(msg, err = false) {
   const t = $('#toast');
@@ -200,8 +202,8 @@ async function switchDept(code) {
     go(home());
     return;
   }
-  if (session && session.user.role === 'admin' && !session.user.super && session.user.dept !== code) {
-    if (!confirm(`You are the ${session.user.dept} administrator. Sign out and switch to ${code}?`)) return;
+  if (isStaff() && !session.user.super && session.user.dept !== code) {
+    if (!confirm(`You are signed in for ${session.user.dept}. Sign out and switch to ${code}?`)) return;
     setSession(null);
   }
   setDept(code);
@@ -378,12 +380,14 @@ function forgot() {
 const MENUS = {
   faculty: [['dashboard', 'Dashboard'], ['profile', 'My Profile'], ['appointments', 'My Subjects'], ['lectures', 'Attendance'], ['bills', 'My Bills'], ['password', 'Change Password']],
   admin: [['dashboard', 'Dashboard'], ['faculty', 'Faculty Management'], ['subjects', 'Subject List'], ['appointments', 'Subject Allocation'], ['attendance', 'Attendance Records'],
-    ['lectures', 'Verify Attendance'], ['bills', 'Bill Generation'], ['summary', 'Monthly Summary'], ['password', 'Change Password']],
+    ['lectures', 'Verify Attendance'], ['bills', 'Bill Generation'], ['summary', 'Monthly Summary'], ['pis', 'Program Incharges'], ['password', 'Change Password']],
+  pi: [['dashboard', 'Dashboard'], ['appointments', 'Subject Allocation'], ['subjects', 'Subject List'], ['password', 'Change Password']],
 };
+const PI_PAGES = MENUS.pi.map((m) => m[0]);
 function shell(active, inner) {
-  const role = session.user.role, p = role === 'admin' ? 'a' : 'f';
+  const role = session.user.role, p = role === 'faculty' ? 'f' : 'a';
   const menu = session.user.must_change ? [['password', 'Change Password']] : MENUS[role].concat(session.user.super ? [['admins', 'Department Admins']] : []);
-  const label = (session.user.super ? 'Super Admin' : role === 'admin' ? 'Program Incharge' : 'Visiting Faculty') + ' · ' + DEPT;
+  const label = (session.user.super ? 'Super Admin' : role === 'admin' ? 'Department Admin' : role === 'pi' ? 'Program Incharge' : 'Visiting Faculty') + ' · ' + DEPT;
   app.innerHTML = `<div class="shell"><aside class="side"><div class="role">${esc(label)}</div>
     ${menu.map(([k, l]) => `<a href="#/${p}/${k}" class="${k === active ? 'active' : ''}">${l}</a>`).join('')}
     </aside><main class="content" id="c">${inner || '<div class="empty">Loading…</div>'}</main></div>`;
@@ -474,7 +478,7 @@ const attendanceRows = (list, canClear) => list.map((l, i) => `<tr><td>${i + 1}<
   <td>${esc(l.code)}</td><td>${esc(l.subject_name)}<br><span class="muted">${esc(l.program)} ${l.semester ? 'Sem ' + esc(l.semester) : ''}${l.section ? ' · Sec ' + esc(l.section) : ''}</span></td>
   <td>${esc(l.type || '')}</td><td class="num">${Number(l.hours)}</td><td class="num">${l.rate_per_hour ? '₹' + rupees(l.rate_per_hour) + '/hr' : '₹' + rupees(l.rate_per_lecture) + '/lec'}</td>
   <td class="num">₹${rupees(l.amount)}</td><td>${badge(l.billed ? 'billed' : l.status)}${l.remarks ? `<br><span class="muted">${esc(l.remarks)}</span>` : ''}</td>
-  <td>${canClear(l) ? `<button class="btn sm ghost" data-clear="${l.id}">${session.user.role === 'admin' ? 'Clear' : 'Remove'}</button>` : ''}</td></tr>`);
+  <td>${canClear(l) ? `<button class="btn sm ghost" data-clear="${l.id}">${isStaff() ? 'Clear' : 'Remove'}</button>` : ''}</td></tr>`);
 const ATT_HEAD = ['SN.', 'Date', 'Time', 'Code', 'Subject', 'Type', '#Hours', '#Rate', '#Amount', 'Status', ''];
 const attendanceCSV = (who, month, list) => downloadCSV(`attendance-${who}-${month || 'all'}.csv`, [['SN', 'Date', 'Start', 'End', 'Subject Code', 'Subject Name', 'Program', 'Semester', 'Section', 'Type', 'Hours', 'Rate', 'Amount', 'Status']]
   .concat(list.map((l, i) => [i + 1, l.lecture_date, l.start_time, l.end_time, l.code, l.subject_name, l.program, l.semester, l.section, l.type, l.hours, l.rate_per_hour || l.rate_per_lecture, l.amount, l.billed ? 'billed' : l.status])));
@@ -531,7 +535,7 @@ F.profile = async () => {
 F.appointments = async () => {
   const c = shell('appointments');
   const rows = await api('/my/appointments');
-  c.innerHTML = `<div class="page-head"><div><h2>My Subjects</h2><p class="muted">Subjects allocated to you by the Program Incharge.</p></div></div>
+  c.innerHTML = `<div class="page-head"><div><h2>My Subjects</h2><p class="muted">Subjects allotted to you by the Program Incharge.</p></div></div>
     <div class="panel">${table(['Subject', 'Programme / Sem / Sec', 'Session', 'Type', '#Rate', 'Classes', 'Status', ''],
     rows.map((a) => `<tr><td><b>${esc(a.code)}</b> – ${esc(a.subject_name)}</td><td>${esc(a.program)} ${a.semester ? 'Sem ' + esc(a.semester) : ''}${a.section ? ' · Sec ' + esc(a.section) : ''}</td>
       <td>${esc(a.session)}</td><td>${esc(a.type)}</td><td class="num">${a.rate_per_hour ? '₹' + rupees(a.rate_per_hour) + '/hr' : money(a.rate_per_lecture) + '/lec'}</td><td>${a.lectures_logged}${a.max_lectures ? ' / ' + a.max_lectures : ''}</td>
@@ -606,6 +610,7 @@ F.password = () => {
 const A = {};
 const decide = async (id, status, after) => { await run(() => api('/admin/faculty/' + id, { method: 'PATCH', body: { status } }), status === 'approved' ? 'Approved' : 'Updated'); after(); };
 A.dashboard = async () => {
+  if (isPI()) return PI.dashboard();
   const c = shell('dashboard');
   const [s, pending] = await Promise.all([api('/admin/stats'), api('/admin/faculty?status=pending')]);
   const card = (n, l, href) => `<a class="stat" href="${href}" style="color:inherit"><div class="n">${n}</div><div class="l">${l}</div></a>`;
@@ -714,6 +719,7 @@ A.faculty = async () => {
 };
 
 A.subjects = async () => {
+  if (isPI()) return PI.subjects();
   const c = shell('subjects');
   const rows = await api('/admin/subjects');
   const progs = [...new Set(rows.map((r) => r.program))];
@@ -749,7 +755,8 @@ A.appointments = async () => {
   const progs = [...new Set(subs.map((s) => s.program))];
   const pre = ALLOC_FAC; ALLOC_FAC = null;
   const shown = rows.filter((a) => (ALLOC_SHOW_ALL || !pre || String(a.faculty_id) === String(pre)));
-  c.innerHTML = `<div class="page-head"><div><h2>Subject Allocation</h2><p class="muted">Assign subjects to faculty members with type and per-hour rate</p></div></div>
+  const scope = isPI() ? (session.user.programs && session.user.programs.length ? session.user.programs.join(', ') : 'all programmes') : '';
+  c.innerHTML = `<div class="page-head"><div><h2>Subject Allocation</h2><p class="muted">Allot subjects to enrolled (approved) faculty with type and per-hour rate${scope ? ' · your programmes: <b>' + esc(scope) + '</b>' : ''}</p></div></div>
     <div class="panel"><h3>Assign New Subject</h3>${fac.length && subs.length ? `<form id="f">
       <div class="field"><label>Select Faculty (Name or UVFIN) *</label>${facultyPicker(fac, pre)}</div>
       <div class="grid3">
@@ -760,7 +767,7 @@ A.appointments = async () => {
         <div class="field" style="grid-column:span 2"><label>Subject (Name – Code) *</label><select name="subject_id" required disabled><option value="">Select Subject</option></select></div>
         <div class="field"><label>Type *</label><select name="type" required><option value="">Select…</option><option>Theory</option><option>Practical</option></select></div>
         <div class="field"><label>Per Hour Rate (₹) *</label><select name="rate_per_hour" required><option value="">Select Rate…</option>${RATES.map((r) => `<option value="${r}">₹ ${r}</option>`).join('')}</select></div>
-      </div><button class="btn">Assign Subject</button></form>` : `<p class="muted">${subs.length ? 'No approved, active faculty yet.' : 'Add subjects in Subject List first.'}</p>`}</div>
+      </div><button class="btn">Assign Subject</button></form>` : `<p class="muted">${subs.length ? 'No approved, active faculty yet.' : (isPI() ? 'No subjects in your programmes yet – ask the department admin to add them.' : 'Add subjects in Subject List first.')}</p>`}</div>
     <div class="panel"><div class="page-head" style="margin:0 0 10px"><h3 style="margin:0">Current Allocations (${shown.filter((a) => a.status !== 'revoked').length})</h3>
       <div class="filters">${pre ? `<button class="btn sm ghost" id="tog">${ALLOC_SHOW_ALL ? 'Showing all faculty' : 'Showing selected faculty'}</button>` : ''}
         <label class="muted small"><input type="checkbox" id="rv"> show revoked</label><input type="search" id="aq" placeholder="Search allocations…"></div></div>
@@ -931,11 +938,84 @@ A.summary = async () => {
 
 A.password = F.password;
 
+// ---- Program Incharge (role 'pi'): allots subjects of their programmes ----
+const PI = {};
+PI.dashboard = async () => {
+  const c = shell('dashboard');
+  const s = await api('/admin/stats');
+  const card = (n, l, href) => `<a class="stat" href="${href}" style="color:inherit"><div class="n">${n}</div><div class="l">${l}</div></a>`;
+  c.innerHTML = `<div class="page-head"><div><h2>Welcome ${esc(session.user.name)}</h2><p class="muted">Program Incharge · ${esc(s.programs.length ? s.programs.join(', ') : 'all programmes')} · ${esc(CONFIG.institute)}</p></div>
+      <span class="badge completed">Session ${esc(s.session)}</span></div>
+    <div class="stats">
+      ${card(s.faculty, 'Enrolled faculty available', '#/a/appointments')}
+      ${card(s.subjects, 'Subjects in your programmes', '#/a/subjects')}
+      ${card(s.active_appointments, 'Active allotments', '#/a/appointments')}
+      ${card(s.by_me, 'Allotted by you', '#/a/appointments')}
+    </div>
+    <div class="panel"><h3>What you can do</h3><p>Allot subjects of your programmes to faculty who are already approved in ${esc(DEPT)}, set Theory/Practical and the per-hour rate, and edit or revoke allotments.
+      Faculty approval, attendance and bills are handled by the department admin.</p>
+      <a class="btn" href="#/a/appointments">Allot a Subject</a></div>`;
+};
+PI.subjects = async () => {
+  const c = shell('subjects');
+  const rows = await api('/admin/subjects');
+  c.innerHTML = `<div class="page-head"><div><h2>Subject List</h2><p class="muted">Subjects of your programmes. To add or remove a subject, ask the department admin.</p></div></div>
+    <div class="panel"><div class="filters"><input type="search" id="sq" placeholder="Search code or name…"></div>
+    <div id="st">${table(['Code', 'Subject', 'Programme', 'Semester'], rows.map((s) => `<tr data-k="${esc((s.code + ' ' + s.name + ' ' + s.program).toLowerCase())}"><td>${esc(s.code)}</td><td>${esc(s.name)}</td><td>${esc(s.program)}</td><td>${esc(s.semester || '')}</td></tr>`))}</div></div>`;
+  $('#sq').oninput = () => { const q = $('#sq').value.toLowerCase(); $$('#st tbody tr').forEach((tr) => { tr.hidden = q && !tr.dataset.k.includes(q); }); };
+};
+
+// Department admin: give the Program Incharge role
+A.pis = async () => {
+  const c = shell('pis');
+  if (!DEPT) { c.innerHTML = '<div class="empty">Choose a department first.</div>'; return; }
+  const { pis, programs } = await api('/admin/pis');
+  const progBoxes = (sel = []) => programs.length
+    ? `<div class="chips">${programs.map((p) => `<label class="chip"><input type="checkbox" name="programs" value="${esc(p)}" ${sel.includes(p) ? 'checked' : ''}> ${esc(p)}</label>`).join('')}</div><p class="muted small">Leave all unticked to allow every programme of ${esc(DEPT)}.</p>`
+    : '<p class="muted small">No programmes yet – add subjects in Subject List first. Without programmes the Program Incharge can allot every subject.</p>';
+  const progsOf = (form) => [...form.querySelectorAll('input[name=programs]:checked')].map((i) => i.value);
+  c.innerHTML = `<div class="page-head"><div><h2>Program Incharges</h2><p class="muted">Give the Program Incharge role. A Program Incharge signs in to ${esc(DEPT)} and allots subjects of their programmes to enrolled faculty. They cannot approve faculty, see bank details, attendance or bills.</p></div></div>
+    <div class="panel"><h3>Add Program Incharge</h3><form id="f"><div class="grid3">
+      <div class="field"><label>Name *</label><input name="name" required maxlength="100"></div>
+      <div class="field"><label>E-mail (login) *</label><input name="email" type="email" required maxlength="120"></div>
+      <div class="field"><label>Mobile</label><input name="phone" inputmode="numeric" maxlength="13"></div>
+    </div><div class="field"><label>Programmes</label>${progBoxes()}</div><button class="btn">Create Program Incharge</button></form></div>
+    <div class="panel">${table(['Name', 'Programmes', 'Status', 'Allotments', 'Actions'], pis.map((u) => `<tr>
+      <td><b>${esc(u.name)}</b><br><span class="muted">${esc(u.email)}</span>${u.must_change ? '<br><span class="badge pending">first sign-in pending</span>' : ''}</td>
+      <td>${u.programs.length ? u.programs.map(esc).join(', ') : '<span class="muted">All programmes</span>'}</td>
+      <td>${u.active ? '<span class="badge approved">Active</span>' : '<span class="badge rejected">Disabled</span>'}</td><td>${u.allocations}</td>
+      <td class="actions"><button class="btn sm ghost" data-edit="${u.id}">Programmes</button>
+        <button class="btn sm ${u.active ? 'ghost' : 'ok'}" data-act="${u.id}" data-on="${u.active ? '' : '1'}">${u.active ? 'Disable' : 'Enable'}</button>
+        <button class="btn sm ghost" data-reset="${u.id}">Reset password</button></td></tr>`))}</div>`;
+  $('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = formData(e.target); fd.programs = progsOf(e.target);
+    const r = await run(() => api('/admin/pis', { method: 'POST', body: fd }));
+    prompt('Program Incharge created. Temporary password – share it privately; they must set their own password after signing in (department ' + DEPT + '):', r.temporary_password);
+    A.pis();
+  };
+  $$('[data-edit]').forEach((b) => (b.onclick = () => {
+    const u = pis.find((x) => String(x.id) === b.dataset.edit);
+    const dlg = sheet('Programmes of ' + u.name, `<form id="ep">${progBoxes(u.programs)}<button class="btn">Save</button></form>`);
+    $('#ep', dlg).onsubmit = async (e) => { e.preventDefault(); await run(() => api('/admin/pis/' + u.id, { method: 'PATCH', body: { programs: progsOf(e.target) } }), 'Programmes saved'); closeModal(); A.pis(); };
+  }));
+  $$('[data-act]').forEach((b) => (b.onclick = async () => {
+    const on = !!b.dataset.on;
+    if (!on && !confirm('Disable this Program Incharge? They will be signed out and cannot sign in.')) return;
+    await run(() => api('/admin/pis/' + b.dataset.act, { method: 'PATCH', body: { active: on } }), on ? 'Enabled' : 'Disabled'); A.pis();
+  }));
+  $$('[data-reset]').forEach((b) => (b.onclick = async () => {
+    if (!confirm('Reset this Program Incharge\'s password?')) return;
+    const r = await run(() => api('/admin/pis/' + b.dataset.reset + '/reset-password', { method: 'POST' }));
+    prompt('Temporary password – share it privately:', r.temporary_password);
+  }));
+};
+
 A.admins = async () => {
   const c = shell('admins');
   if (!session.user.super) { c.innerHTML = '<div class="empty">Only the super admin can manage department admins.</div>'; return; }
   const rows = await api('/admin/admins');
-  c.innerHTML = `<div class="page-head"><div><h2>Department Admins (Program Incharge)</h2><p class="muted">Each department admin sees only their own department. You (super admin) can switch department from the header.</p></div></div>
+  c.innerHTML = `<div class="page-head"><div><h2>Department Admins</h2><p class="muted">Each department admin sees only their own department. You (super admin) can switch department from the header.</p></div></div>
     <div class="panel"><h3>Add department admin</h3><form id="f"><div class="grid3">
       <div class="field"><label>Name *</label><input name="name" required></div>
       <div class="field"><label>E-mail *</label><input name="email" type="email" required></div>
@@ -1092,6 +1172,7 @@ async function route() {
     if (p0 === 'bill') return await billView(p1);
     if (p0 === 'letter') return await letterView(p1);
     if (p0 === 'a' && session.user.role === 'admin' && A[p1]) return await A[p1]();
+    if (p0 === 'a' && isPI() && PI_PAGES.includes(p1) && A[p1]) return await A[p1]();
     if (p0 === 'f' && session.user.role === 'faculty' && F[p1]) return await F[p1]();
     location.hash = home();
   } catch (e) {

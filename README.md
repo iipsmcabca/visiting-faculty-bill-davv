@@ -69,7 +69,9 @@ The first page asks the user to pick a department: **IIPS, IMS, SATHM or SOE**.
 - To add a department, add it to `DEPTS` in **both** `app.js` and `Code.gs`. Contact phone and e-mail for each department are set in `DEPTS` in `app.js`.
 
 ## Workflow
-1. **Faculty registers** (one-time bill details) → the department's **Program Incharge approves** (Dashboard or Faculty Management).
+1. **Faculty registers** (one-time bill details) → the **department admin approves** (Dashboard or Faculty Management).
+   - **Roles:** Super admin (all departments) → Department admin (one department) → **Program Incharge** (one department, chosen programmes).
+   - The department admin gives the Program Incharge role in **Program Incharges** (name, login e-mail, programmes → a temporary password is shown once). The PI signs in under that department, sets a new password, and can only **allot subjects of their programmes to approved faculty** (and edit/revoke those allotments). PIs never see bank/PAN/Aadhaar, attendance or bills. Disable or reset a PI from the same page.
 2. **Faculty Management**: search and filter (Approved / Pending / Rejected, Active / Inactive), **View** profile, **Assign UVFIN** (typed, or created automatically from the name), **Enable / Disable** (records who did it), Edit details, Export.
 3. **Subject List**: add subjects one by one or paste many lines (`code, name, programme, semester`).
 4. **Subject Allocation**: faculty → programme → semester → section → subject, session (e.g. 2026-27), **Theory / Practical**, **per-hour rate ₹200 / ₹400 / ₹800**. Active at once; Edit or Revoke later.

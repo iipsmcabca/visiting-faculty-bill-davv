@@ -403,3 +403,8 @@ ul.plain { margin: 0 0 8px 18px; font-size: 13.5px; line-height: 1.7; }
 .panel.filters input[type=search] { flex: 1; }
 .page-head .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .lock-note { background: var(--o1); border: 1px dashed var(--o4); border-radius: 14px; padding: 14px; font-size: 13.5px; }
+
+/* v10: programme checkboxes for Program Incharge */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid #f3c9a6; border-radius: 999px; background: #fff7f0; cursor: pointer; font-weight: 500; }
+.chip input { width: auto; margin: 0; accent-color: #e8590c; }
