@@ -67,7 +67,15 @@ The first page asks the user to pick a department: **IIPS, IMS, SATHM or SOE**.
 - To add a department, add it to `DEPTS` in **both** `app.js` and `Code.gs`. Contact phone and e-mail for each department are set in `DEPTS` in `app.js`.
 
 ## Workflow
-Faculty registers → admin approves → admin adds subjects → admin issues an appointment (letter is generated automatically) → faculty accepts → faculty logs lectures → admin verifies → admin generates the bill for a period (a lecture can never be billed twice) → approve → mark paid. Bills and letters can be printed.
+1. **Faculty registers** (one-time bill details) → the department's **Program Incharge approves** (Dashboard or Faculty Management).
+2. **Faculty Management**: search and filter (Approved / Pending / Rejected, Active / Inactive), **View** profile, **Assign UVFIN** (typed, or created automatically from the name), **Enable / Disable** (records who did it), Edit details, Export.
+3. **Subject List**: add subjects one by one or paste many lines (`code, name, programme, semester`).
+4. **Subject Allocation**: faculty → programme → semester → section → subject, session (e.g. 2026-27), **Theory / Practical**, **per-hour rate ₹200 / ₹400 / ₹800**. Active at once; Edit or Revoke later.
+5. **Attendance**: faculty records each class with **start and end time** (30-minute steps; hours are worked out). The Program Incharge can also add or clear classes for any faculty member from **Attendance Records** (a calendar per month); those are verified at once. Faculty entries are checked in **Verify Attendance**.
+6. **Bill Generation**: one Annexure-IV bill per faculty member per month from the verified classes (faculty can also generate their own). Bill history with month filter, search, Preview, Approve, Mark paid, Delete, Export.
+7. **Monthly Summary**: payment sheet for a month – UVFIN, name, Aadhaar, PAN, hours, amount, TDS % (default 10) and net amount, with signature lines for each programme's Program Incharge and the Director. Print / Save PDF (landscape) or Export to Excel (CSV, includes bank details).
+
+Rules: a month's classes cannot be changed after its bill is generated (delete the bill first); a class cannot overlap another class of the same faculty member; bills over ₹30,000 are flagged.
 
 ## Security notes
 **Passwords**

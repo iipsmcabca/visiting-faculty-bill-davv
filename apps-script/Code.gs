@@ -15,7 +15,7 @@
 const ADMIN_EMAIL = 'iipsmcabca@gmail.com'; // main (super) administrator
 const ADMIN_PASSWORD = ''; // set only while running setup(), then clear it again (never commit a real password)
 const DEPTS = ['IIPS', 'IMS', 'SATHM', 'SOE']; // department codes (must match the website's list)
-const SCHEMA_VERSION = '6';
+const SCHEMA_VERSION = '7';
 const SESSION_HOURS = 12;
 const SITE_URL = 'https://iipsmcabca.github.io/visiting-faculty-bill-davv/'; // used in password-reset e-mails
 const RESET_MINUTES = 30;
@@ -25,18 +25,21 @@ const TABLES = {
     'phone', 'designation', 'organization', 'qualification', 'specialization', 'experience_years', 'address',
     'pan', 'bank_name', 'account_no', 'ifsc', 'updated_at', 'dept', 'must_change', 'token_version', 'aadhaar', 'uvfin', 'tds_percent'],
   Subjects: ['id', 'code', 'name', 'program', 'semester', 'created_at', 'dept'],
-  Appointments: ['id', 'faculty_id', 'subject_id', 'session', 'rate_per_lecture', 'max_lectures', 'letter_no', 'status', 'created_at'],
-  Lectures: ['id', 'appointment_id', 'lecture_date', 'hours', 'topic', 'status', 'remarks', 'created_at'],
-  Bills: ['id', 'faculty_id', 'period_from', 'period_to', 'total_lectures', 'total_amount', 'status', 'created_at', 'dept'],
+  // new columns are always added at the END so existing rows stay aligned
+  Appointments: ['id', 'faculty_id', 'subject_id', 'session', 'rate_per_lecture', 'max_lectures', 'letter_no', 'status', 'created_at',
+    'section', 'type', 'rate_per_hour', 'updated_by'],
+  Lectures: ['id', 'appointment_id', 'lecture_date', 'hours', 'topic', 'status', 'remarks', 'created_at', 'start_time', 'end_time', 'entered_by'],
+  Bills: ['id', 'faculty_id', 'period_from', 'period_to', 'total_lectures', 'total_amount', 'status', 'created_at', 'dept',
+    'month', 'session', 'total_hours', 'generated_by'],
   // A faculty member can teach in several departments: one row per (faculty, department), each approved separately
-  Memberships: ['id', 'user_id', 'dept', 'status', 'created_at', 'decided_by', 'decided_at'],
+  Memberships: ['id', 'user_id', 'dept', 'status', 'created_at', 'decided_by', 'decided_at', 'active', 'active_by', 'active_at'],
   BillItems: ['bill_id', 'lecture_id', 'amount'],
   Audit: ['at', 'user_id', 'email', 'dept', 'action', 'detail'],
   // one-time reset links: only a SHA-256 fingerprint of the link is stored
   PasswordResets: ['token_hash', 'user_id', 'expires', 'used', 'created_at'],
 };
 const NUMERIC = ['token_version', 'user_id', 'id', 'faculty_id', 'subject_id', 'appointment_id', 'bill_id', 'lecture_id', 'rate_per_lecture', 'max_lectures',
-  'hours', 'total_lectures', 'total_amount', 'amount', 'experience_years'];
+  'hours', 'total_lectures', 'total_amount', 'amount', 'experience_years', 'rate_per_hour', 'total_hours'];
 
 // ================= setup =================
 function setup() {
@@ -361,6 +364,38 @@ const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, stat
   super: isSuper(u), must_change: u.must_change === 'TRUE' });
 const mask = (v, keep) => { keep = keep || 4; v = v || ''; return v ? '•'.repeat(Math.max(0, v.length - keep)) + v.slice(-keep) : ''; };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RATES = [200, 400, 800]; // per-hour rates used by the university
+const TYPES = ['Theory', 'Practical'];
+const SECTIONS = ['', 'A', 'B', 'C'];
+// Academic session for a date: July–June, e.g. 2026-27
+function sessionOf(day) {
+  const y = Number(String(day).slice(0, 4)), mo = Number(String(day).slice(5, 7));
+  const s = mo >= 7 ? y : y - 1;
+  return s + '-' + String((s + 1) % 100).padStart(2, '0');
+}
+function currentSession() { return sessionOf(today()); }
+function sessionOk(v) { const m = /^(\d{4})-(\d{2})$/.exec(v || ''); return !!m && (Number(m[1]) + 1) % 100 === Number(m[2]); }
+function monthOk(v) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(v || ''); }
+function lastDay(month) { const y = Number(month.slice(0, 4)), mo = Number(month.slice(5, 7)); return month + '-' + String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0'); }
+// "HH:MM" → minutes; hours between start and end in 30-minute steps
+function toMin(t) { const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(t || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : -1; }
+function hoursBetween(start, end) {
+  const a = toMin(start), b = toMin(end);
+  if (a < 0 || b < 0) fail('Enter start and end time (HH:MM)');
+  if (b <= a) fail('End time must be after start time');
+  const h = (b - a) / 60;
+  if ((b - a) % 30) fail('Use 30-minute steps for start and end time');
+  if (h > 8) fail('A session cannot be longer than 8 hours');
+  return h;
+}
+// amount for one lecture: hourly rate × hours (older appointments: fixed rate per lecture)
+function lectureAmount(l, a) { return a.rate_per_hour ? Math.round(Number(l.hours || 0) * Number(a.rate_per_hour) * 100) / 100 : Number(a.rate_per_lecture || 0); }
+function suggestUvfin(name) {
+  const base = (String(name || '').replace(/^(dr|mr|mrs|ms|prof)\.?\s+/i, '').toUpperCase().replace(/[^A-Z]/g, '') + 'XXXX').slice(0, 4);
+  const taken = rows('Users').map((u) => u.uvfin);
+  for (let i = 0; i < 50; i++) { const c = base + String(1000 + Math.floor(Math.random() * 9000)); if (taken.indexOf(c) < 0) return c; }
+  fail('Could not create a UVFIN, try again');
+}
 
 // ================= joined views =================
 function apptView(a) {
@@ -368,12 +403,14 @@ function apptView(a) {
   a = Object.assign({}, a, { dept: s.dept || u.dept || '' });
   const logged = rows('Lectures').filter((l) => l.appointment_id === a.id && l.status !== 'rejected').length;
   return Object.assign({}, a, { code: s.code, subject_name: s.name, program: s.program, semester: s.semester,
-    faculty_name: u.name, faculty_email: u.email, lectures_logged: logged });
+    faculty_name: u.name, faculty_email: u.email, faculty_uvfin: u.uvfin || '', lectures_logged: logged, type: a.type || 'Theory' });
 }
 function lectureView(l) {
   const a = byId('Appointments', l.appointment_id) || {}, s = byId('Subjects', a.subject_id) || {}, u = byId('Users', a.faculty_id) || {};
   const billed = rows('BillItems').some((b) => b.lecture_id === l.id);
-  return Object.assign({}, l, { code: s.code, subject_name: s.name, program: s.program, semester: s.semester, session: a.session, faculty_name: u.name, faculty_id: a.faculty_id, rate_per_lecture: a.rate_per_lecture, billed, dept: s.dept || u.dept || '' });
+  return Object.assign({}, l, { code: s.code, subject_name: s.name, program: s.program, semester: s.semester, section: a.section || '', session: a.session,
+    faculty_name: u.name, faculty_id: a.faculty_id, rate_per_lecture: a.rate_per_lecture, rate_per_hour: a.rate_per_hour || '', type: a.type || 'Theory',
+    amount: lectureAmount(l, a), billed, dept: s.dept || u.dept || '' });
 }
 const desc = (k) => (a, b) => String(b[k]).localeCompare(String(a[k])) || (b.id - a.id);
 const clean = (o) => { const c = Object.assign({}, o); delete c._row; delete c.password_hash; delete c.salt; return c; };
@@ -416,6 +453,52 @@ function billDetails(b) {
 }
 const REQUIRED_ON_BILL = { bank_name: 'Bank name', phone: 'Mobile', address: 'Address', qualification: 'Qualification', designation: 'Designation', pan: 'PAN', aadhaar: 'Aadhaar', account_no: 'Account number', ifsc: 'IFSC' };
 function profileMissing(u) { return Object.keys(REQUIRED_ON_BILL).filter((k) => !String(u[k] || '').trim()).map((k) => REQUIRED_ON_BILL[k]); }
+
+// Records one class. Faculty entries wait for verification; entries made by the office are verified at once.
+function addLecture(a, b, actor, status) {
+  if (!a || !a.id) fail('Subject not found', 404);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.lecture_date || '')) fail('Choose the date');
+  if (b.lecture_date > today()) fail('The date cannot be in the future');
+  if (a.status === 'revoked' || a.status === 'declined' || a.status === 'completed') fail('This subject allocation is no longer active');
+  if (a.status === 'offered') fail('Accept this subject first');
+  const D0 = a.dept;
+  const hours = b.start_time || b.end_time ? hoursBetween(b.start_time, b.end_time) : num(b.hours || 1, 0.5, 8, 'Hours', true);
+  if (b.start_time && rows('Lectures').some((l) => {
+    if (l.status === 'rejected' || l.lecture_date !== b.lecture_date || !l.start_time) return false;
+    const la = byId('Appointments', l.appointment_id);
+    return la && la.faculty_id === a.faculty_id && toMin(l.start_time) < toMin(b.end_time) && toMin(b.start_time) < toMin(l.end_time);
+  })) fail('Another class is already recorded at this time on this date');
+  if (a.max_lectures && a.lectures_logged >= a.max_lectures) fail('Class limit of ' + a.max_lectures + ' reached for this subject');
+  if (rows('Bills').some((bl) => bl.faculty_id === a.faculty_id && billDept(bl) === D0 && bl.month === b.lecture_date.slice(0, 7))) fail('The bill for this month is already generated. Ask the office to delete it before adding classes.');
+  const topic = txt(b.topic || b.remarks, 300, 'Topic / remarks');
+  insert('Lectures', { appointment_id: a.id, lecture_date: b.lecture_date, hours, topic, status, created_at: now(),
+    start_time: b.start_time || '', end_time: b.end_time || '', entered_by: actor.email, remarks: status === 'verified' ? 'entered by office' : '' });
+  return { ok: true, hours };
+}
+
+// One bill per faculty member, department and month, from that month's verified, unbilled classes
+function generateBill(f, month, D, actor) {
+  if (!monthOk(month)) fail('Choose a month');
+  const miss = profileMissing(f);
+  if (miss.length) fail(f.name + "'s profile is incomplete (" + miss.join(', ') + '). It must be completed in My Profile before the bill is generated.');
+  const dup = rows('Bills').find((bl) => bl.faculty_id === f.id && billDept(bl) === D && bl.month === month);
+  if (dup) fail('A bill for this month already exists (Bill No. ' + dup.id + '). Delete it first if you need to generate it again.');
+  const billed = rows('BillItems').map((i) => i.lecture_id);
+  const all = rows('Lectures').map(lectureView).filter((l) => l.faculty_id === f.id && l.dept === D && String(l.lecture_date).slice(0, 7) === month && billed.indexOf(l.id) < 0);
+  const lecs = all.filter((l) => l.status === 'verified');
+  const waiting = all.filter((l) => l.status === 'submitted').length;
+  if (!lecs.length) fail(waiting ? waiting + ' class(es) in this month are waiting for verification by the office. Verify them first.' : 'No classes recorded for this month');
+  const total = Math.round(lecs.reduce((t, l) => t + Number(l.amount), 0) * 100) / 100;
+  const hours = lecs.reduce((t, l) => t + Number(l.hours || 0), 0);
+  const bill = insert('Bills', { faculty_id: f.id, period_from: month + '-01', period_to: lastDay(month), total_lectures: lecs.length, total_amount: total,
+    status: 'generated', created_at: now(), dept: D, month, session: sessionOf(month + '-01'), total_hours: hours, generated_by: actor.email });
+  const sh = sheet('BillItems');
+  const values = lecs.map((l) => [bill.id, l.id, l.amount]);
+  sh.getRange(sh.getLastRow() + 1, 1, values.length, 3).setNumberFormat('@').setValues(values.map((r) => r.map(String)));
+  delete CACHE.BillItems;
+  audit(actor, 'bill_generated', '#' + bill.id + ' ' + f.email + ' ' + month + ' ₹' + total);
+  return { ok: true, id: bill.id, total_lectures: lecs.length, total_hours: hours, total_amount: total, waiting, over_limit: total > 30000 };
+}
 
 function route(method, path, b, query, token, dept) {
   const m = (re) => path.match(re);
@@ -461,6 +544,7 @@ function route(method, path, b, query, token, dept) {
       if (st === 'requested') fail('Your request to teach in ' + dept + ' has been sent to its administrator. You can sign in here after approval.', 403, { request_sent: true });
       if (st === 'pending') fail('Your request to teach in ' + dept + ' is awaiting the ' + dept + ' administrator\'s approval.', 403);
       if (st === 'rejected') fail('Your request to teach in ' + dept + ' was not approved. Contact the ' + dept + ' office.', 403);
+      if (existing && existing.active === 'FALSE') fail('Your account in ' + dept + ' is disabled. Contact the ' + dept + ' office.', 403);
     }
     if (u.role === 'admin') audit(u, 'login', dept);
     return { token: makeToken(u), user: pub(u) };
@@ -509,6 +593,7 @@ function route(method, path, b, query, token, dept) {
     const free = ['/me', '/me/password', '/my/departments', '/my/join', '/profile'].indexOf(path) >= 0;
     const mb = D && membership(me.id, D);
     if (!free && !(mb && mb.status === 'approved')) fail('You are not approved to teach in ' + (D || 'this department') + ' yet.', 403);
+    if (!free && mb.active === 'FALSE') fail('Your account in ' + D + ' is disabled. Contact the ' + D + ' office.', 403);
   }
   if (me.must_change === 'TRUE' && path !== '/me' && path !== '/me/password') fail('Please change your temporary password first.', 428);
   if (!D) fail('Select a department first');
@@ -531,9 +616,13 @@ function route(method, path, b, query, token, dept) {
     if (me.role === 'admin' && !inD(billDept(bill))) fail('Not allowed', 403);
     const items = rows('BillItems').filter((i) => i.bill_id === bill.id).map((i) => {
       const l = lectureView(byId('Lectures', i.lecture_id));
-      return { lecture_date: l.lecture_date, hours: l.hours, topic: l.topic, amount: i.amount, code: l.code, subject_name: l.subject_name, program: l.program, semester: l.semester, session: l.session, rate: l.rate_per_lecture };
-    }).sort((p, q) => p.lecture_date.localeCompare(q.lecture_date));
-    return Object.assign(clean(f), clean(bill), { faculty_name: f.name, dept: billDept(bill), items });
+      return { lecture_date: l.lecture_date, hours: l.hours, topic: l.topic, amount: i.amount, code: l.code, subject_name: l.subject_name, program: l.program,
+        semester: l.semester, section: l.section, session: l.session, type: l.type, start_time: l.start_time || '', end_time: l.end_time || '',
+        rate: l.rate_per_hour || l.rate_per_lecture, per: l.rate_per_hour ? 'hour' : 'lecture' };
+    }).sort((p, q) => (p.lecture_date + p.start_time).localeCompare(q.lecture_date + q.start_time));
+    const out = Object.assign(clean(f), clean(bill), { faculty_name: f.name, dept: billDept(bill), items });
+    delete out.reset_requested; delete out.token_version; delete out.must_change;
+    return out;
   }
   if ((x = m(/^\/appointments\/(\d+)$/)) && method === 'GET') {
     const a = byId('Appointments', x[1]);
@@ -573,6 +662,8 @@ function route(method, path, b, query, token, dept) {
         active_subjects: ap.filter((a) => a.status === 'accepted').length,
         pending_offers: ap.filter((a) => a.status === 'offered').length,
         lectures: rows('Lectures').filter((l) => ids.includes(l.appointment_id)).length,
+        hours_this_month: rows('Lectures').filter((l) => ids.includes(l.appointment_id) && String(l.lecture_date).slice(0, 7) === today().slice(0, 7) && l.status !== 'rejected').reduce((t, l) => t + Number(l.hours || 0), 0),
+        uvfin: me.uvfin || '',
         paid: rows('Bills').filter((bl) => bl.faculty_id === me.id && billDept(bl) === D && bl.status === 'paid').reduce((s, bl) => s + bl.total_amount, 0),
       };
     }
@@ -588,20 +679,9 @@ function route(method, path, b, query, token, dept) {
       return rows('Lectures').filter((l) => ids.includes(l.appointment_id)).map(lectureView).sort(desc('lecture_date')).map(clean);
     }
     if (path === '/my/lectures' && method === 'POST') {
-      if (!b.appointment_id || !b.lecture_date) fail('Subject and date are required');
-      const topic = txt(b.topic, 300, 'Topic', true);
-      const hours = num(b.hours || 1, 0.5, 8, 'Hours', true);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.lecture_date)) fail('Invalid date');
-      if (b.lecture_date > today()) fail('Lecture date cannot be in the future');
       const a0 = byId('Appointments', b.appointment_id);
-      if (!a0 || a0.faculty_id !== me.id) fail('Appointment not found', 404);
-      const a = apptView(a0);
-      if (a.dept !== D) fail('This subject belongs to ' + a.dept + '. Switch department to log it.');
-      if (a.status !== 'accepted') fail('You can log lectures only for accepted appointments');
-      if (a.max_lectures && a.lectures_logged >= a.max_lectures) fail('Lecture limit of ' + a.max_lectures + ' reached for this subject');
-      if (rows('Lectures').some((l) => l.appointment_id === a.id && l.lecture_date === b.lecture_date && l.topic === topic)) fail('This lecture is already logged');
-      insert('Lectures', { appointment_id: a.id, lecture_date: b.lecture_date, hours, topic, status: 'submitted', created_at: now() });
-      return { ok: true };
+      if (!a0 || a0.faculty_id !== me.id) fail('Subject not found', 404);
+      return addLecture(apptView(a0), b, me, 'submitted');
     }
     if ((x = m(/^\/my\/lectures\/(\d+)$/)) && method === 'DELETE') {
       const l = byId('Lectures', x[1]);
@@ -610,7 +690,8 @@ function route(method, path, b, query, token, dept) {
       removeRows('Lectures', (r) => r.id === l.id);
       return { ok: true };
     }
-    if (path === '/my/bills') return rows('Bills').filter((bl) => bl.faculty_id === me.id && billDept(bl) === D).sort(desc('created_at')).map(clean);
+    if (path === '/my/bills' && method === 'GET') return rows('Bills').filter((bl) => bl.faculty_id === me.id && billDept(bl) === D).sort(desc('created_at')).map(clean);
+    if (path === '/my/bills' && method === 'POST') return generateBill(me, String(b.month || ''), D, me);
   }
 
   // ---- admin ----
@@ -655,18 +736,40 @@ function route(method, path, b, query, token, dept) {
       return { ok: true, temporary_password: temp };
     }
 
-    if (path === '/admin/stats') return {
-      faculty: faculty().filter((u) => u.status === 'approved').length,
-      pending_registrations: faculty().filter((u) => u.status === 'pending').length,
-      reset_requests: faculty().filter((u) => u.reset_requested === 'TRUE').length,
-      subjects: deptSubjects().length,
-      active_appointments: deptAppts().filter((a) => a.status === 'offered' || a.status === 'accepted').length,
-      lectures_to_verify: deptLecs().filter((l) => l.status === 'submitted').length,
-      unpaid_amount: deptBills().filter((bl) => bl.status !== 'paid').reduce((s, bl) => s + bl.total_amount, 0),
-    };
-    if (path === '/admin/faculty') {
-      return faculty().filter((u) => !query.status || u.status === query.status).sort(desc('joined_at'))
-        .map((u) => Object.assign(clean(u), { _mb: undefined, pan: mask(u.pan), account_no: mask(u.account_no), aadhaar: mask(u.aadhaar), profile_missing: profileMissing(u), reset_requested: u.reset_requested === 'TRUE' }));
+    const isActive = (u) => u._mb.active !== 'FALSE';
+    const facRow = (u) => Object.assign(clean(u), { _mb: undefined, pan: mask(u.pan), account_no: mask(u.account_no), aadhaar: mask(u.aadhaar),
+      profile_missing: profileMissing(u), reset_requested: u.reset_requested === 'TRUE', active: isActive(u),
+      active_by: u._mb.active_by || '', decided_by: u._mb.decided_by || '' });
+
+    if (path === '/admin/stats') {
+      const mon = today().slice(0, 7);
+      return {
+        faculty: faculty().filter((u) => u.status === 'approved').length,
+        pending_registrations: faculty().filter((u) => u.status === 'pending').length,
+        reset_requests: faculty().filter((u) => u.reset_requested === 'TRUE').length,
+        subjects: deptSubjects().length,
+        active_appointments: deptAppts().filter((a) => a.status === 'accepted' || a.status === 'offered').length,
+        lectures_to_verify: deptLecs().filter((l) => l.status === 'submitted').length,
+        hours_this_month: deptLecs().filter((l) => String(l.lecture_date).slice(0, 7) === mon && l.status !== 'rejected').reduce((t, l) => t + Number(l.hours || 0), 0),
+        bills_this_month: deptBills().filter((bl) => bl.month === mon).length,
+        unpaid_amount: deptBills().filter((bl) => bl.status !== 'paid').reduce((t, bl) => t + bl.total_amount, 0),
+        session: currentSession(),
+      };
+    }
+    if (path === '/admin/faculty' && method === 'GET') {
+      const q = String(query.q || '').toLowerCase().trim();
+      const st = query.status || 'all';
+      return faculty().filter((u) => (st === 'all' ? u.status !== 'rejected' : u.status === st))
+        .filter((u) => !query.active || (query.active === 'active') === isActive(u))
+        .filter((u) => !q || [u.name, u.email, u.uvfin, u.phone].some((v) => String(v || '').toLowerCase().indexOf(q) >= 0))
+        .sort(desc('joined_at')).map(facRow);
+    }
+    if ((x = m(/^\/admin\/faculty\/(\d+)$/)) && method === 'GET') {
+      const u = deptFac(x[1]);
+      const r = facRow(u);
+      r.last_login = (rows('Audit').filter((a) => a.user_id === u.id && a.action === 'login').pop() || {}).at || '';
+      r.allocations = deptAppts().filter((a) => a.faculty_id === u.id && a.status !== 'revoked').map(clean);
+      return r;
     }
     if ((x = m(/^\/admin\/faculty\/(\d+)\/reveal$/))) { const u = deptFac(x[1]); audit(me, 'reveal_bank_pan_aadhaar', u.email); return { pan: u.pan, account_no: u.account_no, aadhaar: u.aadhaar }; }
     if ((x = m(/^\/admin\/faculty\/(\d+)\/reset-password$/))) {
@@ -676,6 +779,38 @@ function route(method, path, b, query, token, dept) {
       audit(me, 'faculty_password_reset', u.email);
       return { ok: true, temporary_password: temp };
     }
+    if ((x = m(/^\/admin\/faculty\/(\d+)\/uvfin$/)) && method === 'POST') {
+      const u = deptFac(x[1]);
+      let v = String(b.uvfin || '').toUpperCase().replace(/\s/g, '');
+      if (!v) v = suggestUvfin(u.name);
+      if (!/^[A-Z0-9/-]{3,20}$/.test(v)) fail('UVFIN should be 3–20 letters or numbers');
+      if (rows('Users').some((o) => o.id !== u.id && o.uvfin === v)) fail('This UVFIN is already given to another faculty member');
+      update('Users', byId('Users', u.id), { uvfin: v, updated_at: now() });
+      audit(me, 'uvfin_assigned', u.email + ' → ' + v);
+      return { ok: true, uvfin: v };
+    }
+    if ((x = m(/^\/admin\/faculty\/(\d+)\/active$/)) && method === 'PATCH') {
+      const u = deptFac(x[1]);
+      const on = b.active === true || b.active === 'true';
+      update('Memberships', u._mb, { active: on ? 'TRUE' : 'FALSE', active_by: me.name + ' (' + (sup ? 'Super Admin' : 'Program Incharge') + ')', active_at: now() });
+      audit(me, on ? 'faculty_enabled' : 'faculty_disabled', u.email + ' in ' + D);
+      return { ok: true };
+    }
+    if ((x = m(/^\/admin\/faculty\/(\d+)\/profile$/)) && method === 'PUT') {
+      const u = deptFac(x[1]);
+      const full = byId('Users', u.id);
+      // masked values that were not changed keep the stored value
+      ['pan', 'account_no', 'aadhaar'].forEach((k) => { if (String(b[k] || '').indexOf('•') >= 0) b[k] = full[k]; });
+      if (String(b.account_no_confirm || '').indexOf('•') >= 0) b.account_no_confirm = b.account_no;
+      const patch = Object.assign(billDetails(b), { updated_at: now() });
+      if (rows('Users').some((o) => o.id !== u.id && o.pan === patch.pan)) fail('This PAN is registered to another account');
+      if (rows('Users').some((o) => o.id !== u.id && o.aadhaar === patch.aadhaar)) fail('This Aadhaar number is registered to another account');
+      if (patch.uvfin && rows('Users').some((o) => o.id !== u.id && o.uvfin === patch.uvfin)) fail('This UVFIN is already given to another faculty member');
+      const changed = Object.keys(patch).filter((k) => k !== 'updated_at' && String(full[k] || '') !== String(patch[k]));
+      update('Users', full, patch);
+      audit(me, 'faculty_profile_edited', u.email + ': ' + changed.join(', '));
+      return { ok: true };
+    }
     if ((x = m(/^\/admin\/faculty\/(\d+)$/)) && method === 'PATCH') {
       if (['pending', 'approved', 'rejected'].indexOf(b.status) < 0) fail('Invalid status');
       const u = deptFac(x[1]);
@@ -684,77 +819,131 @@ function route(method, path, b, query, token, dept) {
       return { ok: true };
     }
 
+    // ---- subject list (catalogue) ----
     if (path === '/admin/subjects' && method === 'GET') return deptSubjects().map(clean)
-      .sort((p, q) => (p.program + p.semester + p.code).localeCompare(q.program + q.semester + q.code));
-    if (path === '/admin/subjects' && method === 'POST') {
-      const code = txt(b.code, 20, 'Code', true).toUpperCase(), program = txt(b.program, 80, 'Programme', true);
-      const sname = txt(b.name, 150, 'Subject name', true), sem = txt(b.semester, 10, 'Semester');
-      if (deptSubjects().some((s) => s.code === code && s.program === program)) fail('This subject code already exists for the programme');
+      .sort((p, q) => (p.program + ' ' + String(p.semester).padStart(3, '0') + p.code).localeCompare(q.program + ' ' + String(q.semester).padStart(3, '0') + q.code));
+    const addSubject = (code, sname, program, sem) => {
+      code = txt(code, 20, 'Code', true).toUpperCase(); program = txt(program, 80, 'Programme', true);
+      sname = txt(sname, 150, 'Subject name', true); sem = txt(sem, 10, 'Semester');
+      if (deptSubjects().some((s2) => s2.code === code && s2.program === program)) return false;
       insert('Subjects', { code, name: sname, program, semester: sem, created_at: now(), dept: D });
-      audit(me, 'subject_added', code + ' ' + program);
+      return true;
+    };
+    if (path === '/admin/subjects' && method === 'POST') {
+      if (!addSubject(b.code, b.name, b.program, b.semester)) fail('This subject code already exists for the programme');
+      audit(me, 'subject_added', String(b.code) + ' ' + String(b.program));
       return { ok: true };
+    }
+    if (path === '/admin/subjects/bulk' && method === 'POST') {
+      const lines = String(b.text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (!lines.length) fail('Paste at least one line');
+      if (lines.length > 500) fail('At most 500 lines at a time');
+      let added = 0, skipped = 0; const errors = [];
+      lines.forEach((line, i) => {
+        const p = line.split(/\t|,/).map((v) => v.trim());
+        if (/^code$/i.test(p[0])) return; // header row
+        try { if (p.length < 3) throw new Error('needs code, name, programme, semester'); if (addSubject(p[0], p[1], p[2], p[3] || '')) added++; else skipped++; }
+        catch (e) { errors.push('Line ' + (i + 1) + ': ' + e.message); }
+      });
+      audit(me, 'subjects_imported', added + ' added');
+      return { ok: true, added, skipped, errors: errors.slice(0, 10) };
     }
     if ((x = m(/^\/admin\/subjects\/(\d+)$/)) && method === 'DELETE') {
       const sb = byId('Subjects', x[1]); if (!sb || !inD(sb.dept)) fail('Not found', 404);
-      if (rows('Appointments').some((a) => a.subject_id === Number(x[1]))) fail('Subject has appointments; it cannot be deleted');
-      removeRows('Subjects', (s) => s.id === Number(x[1]));
+      if (rows('Appointments').some((a) => a.subject_id === Number(x[1]))) fail('This subject is allocated to faculty; it cannot be deleted');
+      removeRows('Subjects', (s2) => s2.id === Number(x[1]));
       return { ok: true };
     }
 
+    // ---- subject allocation ----
+    const allocFields = () => {
+      const type = TYPES.indexOf(b.type) >= 0 ? b.type : fail('Choose Theory or Practical');
+      const rate = num(b.rate_per_hour, 1, 10000, 'Per hour rate', true);
+      const section = String(b.section || '').toUpperCase();
+      if (SECTIONS.indexOf(section) < 0) fail('Invalid section');
+      return { type, rate_per_hour: rate, section };
+    };
     if (path === '/admin/appointments' && method === 'GET') return deptAppts().sort(desc('created_at')).map(clean);
     if (path === '/admin/appointments' && method === 'POST') {
-      if (!b.faculty_id || !b.subject_id) fail('Faculty and subject are required');
-      const sessionTxt = txt(b.session, 40, 'Session', true);
-      const rate = num(b.rate_per_lecture, 1, 100000, 'Rate per lecture', true);
-      const maxL = num(b.max_lectures, 1, 500, 'Max lectures', false);
+      if (!b.faculty_id || !b.subject_id) fail('Choose the faculty member and subject');
+      const session = String(b.session || currentSession());
+      if (!sessionOk(session)) fail('Session must look like 2026-27');
+      const fx = allocFields();
       const f = deptFac(b.faculty_id);
-      if (f.status !== 'approved') fail('Faculty must be approved in ' + D + ' first');
+      if (f.status !== 'approved') fail('The faculty member must be approved in ' + D + ' first');
+      if (!isActive(f)) fail('This faculty member is disabled in ' + D);
       const sb = byId('Subjects', b.subject_id);
       if (!sb || !inD(sb.dept)) fail('Subject not found');
-      const id = nextId('Appointments'), session = sessionTxt;
-      insert('Appointments', { id, faculty_id: f.id, subject_id: Number(b.subject_id), session, rate_per_lecture: rate,
-        max_lectures: maxL, status: 'offered', created_at: now(),
-        letter_no: D + '/VF/' + session.replace(/\s+/g, '') + '/' + ('000' + id).slice(-4) });
-      audit(me, 'appointment_issued', f.email + ' ' + sb.code + ' @' + rate);
+      if (rows('Appointments').some((a) => a.faculty_id === f.id && a.subject_id === sb.id && a.session === session && (a.section || '') === fx.section && a.status !== 'revoked'))
+        fail('This subject is already allocated to this faculty member for the session');
+      const id = nextId('Appointments');
+      insert('Appointments', Object.assign({ id, faculty_id: f.id, subject_id: sb.id, session, status: 'accepted', created_at: now(), updated_by: me.email,
+        letter_no: D + '/VF/' + session + '/' + ('000' + id).slice(-4) }, fx));
+      audit(me, 'subject_allocated', f.email + ' ' + sb.code + ' ' + fx.type + ' @' + fx.rate_per_hour + '/hr');
       return { ok: true, id };
     }
     if ((x = m(/^\/admin\/appointments\/(\d+)$/)) && method === 'PATCH') {
-      if (['offered', 'accepted', 'declined', 'completed'].indexOf(b.status) < 0) fail('Invalid status');
       const a = byId('Appointments', x[1]); if (!a || !inD(apptView(a).dept)) fail('Not found', 404);
-      update('Appointments', a, { status: b.status });
+      if (b.status) {
+        if (['accepted', 'revoked', 'completed'].indexOf(b.status) < 0) fail('Invalid status');
+        update('Appointments', a, { status: b.status, updated_by: me.email });
+        audit(me, 'allocation_' + b.status, '#' + a.id);
+        return { ok: true };
+      }
+      const fx = allocFields();
+      update('Appointments', a, Object.assign(fx, { updated_by: me.email }));
+      audit(me, 'allocation_edited', '#' + a.id + ' ' + fx.type + ' @' + fx.rate_per_hour + '/hr');
       return { ok: true };
     }
 
+    // ---- attendance records ----
+    if (path === '/admin/attendance' && method === 'GET') {
+      const f = deptFac(query.faculty_id);
+      const month = monthOk(query.month) ? query.month : '';
+      const list = deptLecs().filter((l) => l.faculty_id === f.id && (!month || String(l.lecture_date).slice(0, 7) === month))
+        .sort((p, q) => (p.lecture_date + (p.start_time || '')).localeCompare(q.lecture_date + (q.start_time || '')));
+      const counted = list.filter((l) => l.status !== 'rejected');
+      return {
+        faculty: { id: f.id, name: f.name, email: f.email, uvfin: f.uvfin || '', active: isActive(f) },
+        allocations: deptAppts().filter((a) => a.faculty_id === f.id && a.status === 'accepted').map(clean),
+        lectures: list.map(clean),
+        totals: { classes: counted.length, hours: counted.reduce((t, l) => t + Number(l.hours || 0), 0), amount: counted.reduce((t, l) => t + Number(l.amount || 0), 0) },
+        bill: month ? clean(deptBills().find((bl) => bl.faculty_id === f.id && bl.month === month) || {}) : {},
+      };
+    }
+    if (path === '/admin/attendance' && method === 'POST') {
+      const a0 = byId('Appointments', b.appointment_id);
+      if (!a0) fail('Choose an allocated subject');
+      const a = apptView(a0);
+      if (!inD(a.dept)) fail('Not found', 404);
+      deptFac(a.faculty_id);
+      const r = addLecture(a, b, me, 'verified');
+      audit(me, 'attendance_added', a.faculty_email + ' ' + b.lecture_date + ' ' + a.code);
+      return r;
+    }
+    if ((x = m(/^\/admin\/lectures\/(\d+)$/)) && method === 'DELETE') {
+      const l = byId('Lectures', x[1]); if (!l || !inD(lectureView(l).dept)) fail('Not found', 404);
+      if (rows('BillItems').some((i) => i.lecture_id === l.id)) fail('This class is on a bill. Delete the bill first.');
+      removeRows('Lectures', (r) => r.id === l.id);
+      audit(me, 'attendance_cleared', '#' + l.id + ' ' + l.lecture_date);
+      return { ok: true };
+    }
     if (path === '/admin/lectures') return deptLecs().filter((l) => !query.status || l.status === query.status)
-     .sort(desc('lecture_date')).slice(0, 500).map(clean);
+      .sort(desc('lecture_date')).slice(0, 500).map(clean);
     if ((x = m(/^\/admin\/lectures\/(\d+)$/)) && method === 'PATCH') {
       if (['submitted', 'verified', 'rejected'].indexOf(b.status) < 0) fail('Invalid status');
       const l = byId('Lectures', x[1]); if (!l || !inD(lectureView(l).dept)) fail('Not found', 404);
-      if (rows('BillItems').some((i) => i.lecture_id === l.id)) fail('This lecture is already on a bill');
+      if (rows('BillItems').some((i) => i.lecture_id === l.id)) fail('This class is already on a bill');
       update('Lectures', l, { status: b.status, remarks: txt(b.remarks, 300, 'Remarks') });
       return { ok: true };
     }
 
-    if (path === '/admin/bills' && method === 'GET') return deptBills().map((bl) => Object.assign(clean(bl), { faculty_name: (byId('Users', bl.faculty_id) || {}).name })).sort(desc('created_at'));
-    if (path === '/admin/bills' && method === 'POST') {
-      if (!b.faculty_id || !b.period_from || !b.period_to) fail('Faculty and period are required');
-      const bf = deptFac(b.faculty_id);
-      const miss = profileMissing(bf);
-      if (miss.length) fail(bf.name + "'s profile is incomplete (" + miss.join(', ') + '). Ask them to complete My Profile before the bill is generated.');
-      const billed = rows('BillItems').map((i) => i.lecture_id);
-      const lecs = rows('Lectures').map(lectureView).filter((l) => l.faculty_id === Number(b.faculty_id) && l.dept === D && l.status === 'verified'
-        && l.lecture_date >= b.period_from && l.lecture_date <= b.period_to && billed.indexOf(l.id) < 0);
-      if (!lecs.length) fail('No verified, unbilled lectures in this period');
-      const total = lecs.reduce((s, l) => s + Number(l.rate_per_lecture), 0);
-      const bill = insert('Bills', { faculty_id: Number(b.faculty_id), period_from: b.period_from, period_to: b.period_to,
-        total_lectures: lecs.length, total_amount: total, status: 'generated', created_at: now(), dept: D });
-      const sh = sheet('BillItems');
-      const values = lecs.map((l) => [bill.id, l.id, l.rate_per_lecture]);
-      sh.getRange(sh.getLastRow() + 1, 1, values.length, 3).setNumberFormat('@').setValues(values.map((r) => r.map(String)));
-      delete CACHE.BillItems;
-      audit(me, 'bill_generated', '#' + bill.id + ' ₹' + total);
-      return { ok: true, id: bill.id, total_lectures: lecs.length, total_amount: total };
-    }
+    // ---- bills ----
+    if (path === '/admin/bills' && method === 'GET') return deptBills().map((bl) => {
+      const f = byId('Users', bl.faculty_id) || {};
+      return Object.assign(clean(bl), { faculty_name: f.name, faculty_uvfin: f.uvfin || '', month: bl.month || String(bl.period_from).slice(0, 7) });
+    }).sort(desc('created_at'));
+    if (path === '/admin/bills' && method === 'POST') return generateBill(deptFac(b.faculty_id), String(b.month || ''), D, me);
     if ((x = m(/^\/admin\/bills\/(\d+)$/)) && method === 'PATCH') {
       if (['generated', 'approved', 'paid'].indexOf(b.status) < 0) fail('Invalid status');
       const bl = byId('Bills', x[1]); if (!bl || !inD(billDept(bl))) fail('Not found', 404);
@@ -765,10 +954,28 @@ function route(method, path, b, query, token, dept) {
     if ((x = m(/^\/admin\/bills\/(\d+)$/)) && method === 'DELETE') {
       const bl = byId('Bills', x[1]);
       if (!bl || !inD(billDept(bl))) fail('Not found', 404);
-      if (bl.status !== 'generated') fail('Only bills that are not yet approved can be cancelled');
+      if (bl.status === 'paid') fail('A paid bill cannot be deleted');
       removeRows('BillItems', (i) => i.bill_id === bl.id);
       removeRows('Bills', (r) => r.id === bl.id);
+      audit(me, 'bill_deleted', '#' + bl.id);
       return { ok: true };
+    }
+
+    // ---- monthly summary (payment sheet for accounts) ----
+    if (path === '/admin/summary') {
+      const month = monthOk(query.month) ? query.month : today().slice(0, 7);
+      const tds = query.tds === undefined || query.tds === '' ? 10 : num(query.tds, 0, 30, 'TDS %', true);
+      const list = deptBills().filter((bl) => (bl.month || String(bl.period_from).slice(0, 7)) === month).map((bl) => {
+        const f = byId('Users', bl.faculty_id) || {};
+        const amt = Number(bl.total_amount || 0), cut = Math.round(amt * tds) / 100;
+        return { bill_id: bl.id, status: bl.status, uvfin: f.uvfin || '', name: f.name || '', aadhaar: f.aadhaar || '', pan: f.pan || '',
+          bank_name: f.bank_name || '', account_no: f.account_no || '', ifsc: f.ifsc || '',
+          hours: Number(bl.total_hours || 0) || rows('BillItems').filter((i) => i.bill_id === bl.id).reduce((t, i) => t + Number((byId('Lectures', i.lecture_id) || {}).hours || 0), 0),
+          amount: amt, tds: cut, net: Math.round((amt - cut) * 100) / 100 };
+      }).sort((p, q) => p.name.localeCompare(q.name));
+      audit(me, 'summary_viewed', month);
+      const programs = [...new Set(deptSubjects().map((s2) => s2.program).filter(Boolean))].sort();
+      return { month, tds, rows: list, programs, session: sessionOf(month + '-01') };
     }
   }
   fail('Not found', 404);

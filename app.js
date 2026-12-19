@@ -376,13 +376,14 @@ function forgot() {
 
 // ===== shell =====
 const MENUS = {
-  faculty: [['dashboard', 'Dashboard'], ['profile', 'My Profile'], ['appointments', 'Appointments'], ['lectures', 'Lecture Log'], ['bills', 'Honorarium Bills'], ['password', 'Change Password']],
-  admin: [['dashboard', 'Dashboard'], ['faculty', 'Faculty'], ['subjects', 'Subjects'], ['appointments', 'Appointments'], ['lectures', 'Lecture Verification'], ['bills', 'Bills'], ['password', 'Change Password']],
+  faculty: [['dashboard', 'Dashboard'], ['profile', 'My Profile'], ['appointments', 'My Subjects'], ['lectures', 'Attendance'], ['bills', 'My Bills'], ['password', 'Change Password']],
+  admin: [['dashboard', 'Dashboard'], ['faculty', 'Faculty Management'], ['subjects', 'Subject List'], ['appointments', 'Subject Allocation'], ['attendance', 'Attendance Records'],
+    ['lectures', 'Verify Attendance'], ['bills', 'Bill Generation'], ['summary', 'Monthly Summary'], ['password', 'Change Password']],
 };
 function shell(active, inner) {
   const role = session.user.role, p = role === 'admin' ? 'a' : 'f';
   const menu = session.user.must_change ? [['password', 'Change Password']] : MENUS[role].concat(session.user.super ? [['admins', 'Department Admins']] : []);
-  const label = (session.user.super ? 'Super Admin' : role === 'admin' ? 'Administrator' : 'Visiting Faculty') + ' · ' + DEPT;
+  const label = (session.user.super ? 'Super Admin' : role === 'admin' ? 'Program Incharge' : 'Visiting Faculty') + ' · ' + DEPT;
   app.innerHTML = `<div class="shell"><aside class="side"><div class="role">${esc(label)}</div>
     ${menu.map(([k, l]) => `<a href="#/${p}/${k}" class="${k === active ? 'active' : ''}">${l}</a>`).join('')}
     </aside><main class="content" id="c">${inner || '<div class="empty">Loading…</div>'}</main></div>`;
@@ -392,13 +393,101 @@ const table = (heads, rows) => rows.length
   ? `<div class="table-wrap"><table><thead><tr>${heads.map((h) => `<th class="${h.startsWith('#') ? 'num' : ''}">${h.replace('#', '')}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
   : '<div class="empty">Nothing here yet.</div>';
 
+// ---- shared helpers for the new pages ----
+const thisMonth = () => new Date().toLocaleDateString('en-CA').slice(0, 7);
+const monthLabel = (m) => (m ? new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : '');
+const sessionOf = (day) => { const y = +String(day).slice(0, 4), mo = +String(day).slice(5, 7), s = mo >= 7 ? y : y - 1; return `${s}-${String((s + 1) % 100).padStart(2, '0')}`; };
+const sessionChoices = () => { const c = sessionOf(new Date().toLocaleDateString('en-CA')), y = +c.slice(0, 4); return [y - 1, y, y + 1].map((s) => `${s}-${String((s + 1) % 100).padStart(2, '0')}`); };
+const dmy = (v) => (v ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : '');
+const hrs = (n) => `${Number(n || 0)} hr${Number(n) === 1 ? '' : 's'}`;
+const rupees = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const RATES = [200, 400, 800];
+const timeOptions = (sel) => Array.from({ length: 29 }, (_, i) => { const m = 7 * 60 + i * 30, v = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; return `<option ${v === sel ? 'selected' : ''}>${v}</option>`; }).join('');
+const minutes = (t) => { const [h, m] = String(t || '').split(':').map(Number); return h * 60 + m; };
+function downloadCSV(name, rows) {
+  const cell = (v) => { v = String(v ?? ''); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+  const blob = new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+// Larger dialog with any content. Returns the dialog element.
+function sheet(title, html, wide) {
+  closeModal();
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-bg'; wrap.id = 'modal';
+  wrap.innerHTML = `<div class="modal sheet ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+    <div class="sheet-head"><h3 id="mTitle">${esc(title)}</h3><button class="link-btn" data-x aria-label="Close">✕</button></div><div class="sheet-body">${html}</div></div>`;
+  document.body.appendChild(wrap);
+  wrap.querySelector('[data-x]').onclick = closeModal;
+  wrap.onclick = (e) => { if (e.target === wrap) closeModal(); };
+  document.addEventListener('keydown', escClose);
+  return wrap;
+}
+// Searchable faculty picker: a filter box above a list
+function facultyPicker(fac, selected, name = 'faculty_id') {
+  return `<div class="picker"><input type="search" class="pick-q" placeholder="Search name, e-mail or UVFIN…" aria-label="Search faculty">
+    <select name="${name}" class="pick-sel" size="6" required>${fac.map((f) => `<option value="${f.id}" ${String(f.id) === String(selected) ? 'selected' : ''}
+      data-k="${esc((f.name + ' ' + f.email + ' ' + (f.uvfin || '')).toLowerCase())}">${esc(f.name)}${f.uvfin ? ' · ' + esc(f.uvfin) : ''} — ${esc(f.email)}</option>`).join('')}</select></div>`;
+}
+function wirePicker(root = document) {
+  $$('.picker', root).forEach((p) => {
+    const q = $('.pick-q', p), sel = $('.pick-sel', p);
+    q.oninput = () => { const v = q.value.toLowerCase().trim(); let first = null;
+      [...sel.options].forEach((o) => { const show = !v || o.dataset.k.includes(v); o.hidden = !show; if (show && !first) first = o; });
+      if (first && (sel.selectedOptions[0] || {}).hidden !== false) first.selected = true; sel.dispatchEvent(new Event('change')); };
+  });
+}
+// Month calendar with the number of classes on each day; clicking a day calls onPick(date)
+function calendar(month, lectures, onPick, picked) {
+  const y = +month.slice(0, 4), m = +month.slice(5, 7), first = new Date(y, m - 1, 1).getDay(), days = new Date(y, m, 0).getDate();
+  const today = new Date().toLocaleDateString('en-CA');
+  const cells = Array.from({ length: first }, () => '<div class="cal-d off"></div>');
+  for (let i = 1; i <= days; i++) {
+    const dt = `${month}-${String(i).padStart(2, '0')}`, n = lectures.filter((l) => l.lecture_date === dt && l.status !== 'rejected');
+    const h = n.reduce((t, l) => t + Number(l.hours || 0), 0);
+    cells.push(`<button type="button" class="cal-d ${dt === picked ? 'on' : ''} ${dt > today ? 'future' : ''}" data-day="${dt}" ${dt > today ? 'disabled' : ''}>
+      <span>${i}</span>${n.length ? `<b>${n.length} · ${h}h</b>` : ''}</button>`);
+  }
+  const html = `<div class="calendar"><div class="cal-head">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((x) => `<div>${x}</div>`).join('')}</div><div class="cal-grid">${cells.join('')}</div></div>`;
+  setTimeout(() => $$('[data-day]').forEach((b) => (b.onclick = () => onPick(b.dataset.day))), 0);
+  return html;
+}
+// Add-a-class form (used by faculty and by the office)
+function classForm(allocs, date) {
+  return allocs.length ? `<form id="cf"><div class="grid3">
+    <div class="field" style="grid-column:span 2"><label>Allocated subject *</label><select name="appointment_id" required>${allocs.map((a) => `<option value="${a.id}">${esc(a.code)} – ${esc(a.subject_name)} (${esc(a.program)}, Sem ${esc(a.semester || '')}${a.section ? ', Sec ' + esc(a.section) : ''}, ${esc(a.type)})</option>`).join('')}</select></div>
+    <div class="field"><label>Date *</label><input name="lecture_date" type="date" value="${date || ''}" max="${new Date().toLocaleDateString('en-CA')}" required></div>
+    <div class="field"><label>Start *</label><select name="start_time">${timeOptions('10:00')}</select></div>
+    <div class="field"><label>End *</label><select name="end_time">${timeOptions('11:00')}</select></div>
+    <div class="field"><label>Total hours</label><div class="hours-out" id="hoursOut">1 hr</div></div>
+  </div><div class="field"><label>Topic / remarks</label><input name="topic" maxlength="300" placeholder="Optional"></div>
+  <button class="btn">Submit Attendance</button></form>` : '<p class="muted">No active subject allocation for this month.</p>';
+}
+function wireClassForm(onSubmit) {
+  const f = $('#cf'); if (!f) return;
+  const upd = () => { const h = (minutes(f.end_time.value) - minutes(f.start_time.value)) / 60; $('#hoursOut').textContent = h > 0 ? hrs(h) : '—'; $('#hoursOut').classList.toggle('bad', !(h > 0)); };
+  f.start_time.onchange = () => { if (minutes(f.end_time.value) <= minutes(f.start_time.value)) { const i = f.start_time.selectedIndex + 2; if (f.end_time.options[i]) f.end_time.selectedIndex = i; } upd(); };
+  f.end_time.onchange = upd; upd();
+  f.onsubmit = async (e) => { e.preventDefault(); const fd = formData(f); if (minutes(fd.end_time) <= minutes(fd.start_time)) return toast('End time must be after start time', true); await onSubmit(fd); };
+}
+const attendanceRows = (list, canClear) => list.map((l, i) => `<tr><td>${i + 1}</td><td>${dmy(l.lecture_date)}</td><td>${esc(l.start_time ? l.start_time + '–' + l.end_time : '')}</td>
+  <td>${esc(l.code)}</td><td>${esc(l.subject_name)}<br><span class="muted">${esc(l.program)} ${l.semester ? 'Sem ' + esc(l.semester) : ''}${l.section ? ' · Sec ' + esc(l.section) : ''}</span></td>
+  <td>${esc(l.type || '')}</td><td class="num">${Number(l.hours)}</td><td class="num">${l.rate_per_hour ? '₹' + rupees(l.rate_per_hour) + '/hr' : '₹' + rupees(l.rate_per_lecture) + '/lec'}</td>
+  <td class="num">₹${rupees(l.amount)}</td><td>${badge(l.billed ? 'billed' : l.status)}${l.remarks ? `<br><span class="muted">${esc(l.remarks)}</span>` : ''}</td>
+  <td>${canClear(l) ? `<button class="btn sm ghost" data-clear="${l.id}">${session.user.role === 'admin' ? 'Clear' : 'Remove'}</button>` : ''}</td></tr>`);
+const ATT_HEAD = ['SN.', 'Date', 'Time', 'Code', 'Subject', 'Type', '#Hours', '#Rate', '#Amount', 'Status', ''];
+const attendanceCSV = (who, month, list) => downloadCSV(`attendance-${who}-${month || 'all'}.csv`, [['SN', 'Date', 'Start', 'End', 'Subject Code', 'Subject Name', 'Program', 'Semester', 'Section', 'Type', 'Hours', 'Rate', 'Amount', 'Status']]
+  .concat(list.map((l, i) => [i + 1, l.lecture_date, l.start_time, l.end_time, l.code, l.subject_name, l.program, l.semester, l.section, l.type, l.hours, l.rate_per_hour || l.rate_per_lecture, l.amount, l.billed ? 'billed' : l.status])));
+const statCards = (t) => `<div class="stats three"><div class="stat"><div class="n">${t.classes}</div><div class="l">Classes submitted</div></div>
+  <div class="stat"><div class="n">${hrs(t.hours)}</div><div class="l">Total hours</div></div><div class="stat"><div class="n">₹${rupees(t.amount)}</div><div class="l">Total earnings</div></div></div>`;
+
 // ===== faculty pages =====
 const F = {};
 F.dashboard = async () => {
   const c = shell('dashboard');
   const [s, appts, info] = await Promise.all([api('/my/stats'), api('/my/appointments'), api('/my/departments')]);
   const mine = info.departments, others = Object.keys(DEPTS).filter((k) => !mine.some((x) => x.dept === k));
-  c.innerHTML = `<div class="page-head"><div><h2>Welcome, ${esc(session.user.name)}</h2><p class="muted">Your teaching summary in <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)}</p></div></div>
+  c.innerHTML = `<div class="page-head"><div><h2>Welcome, ${esc(session.user.name)}</h2><p class="muted">Your teaching summary in <b>${esc(DEPT)}</b> – ${esc(DEPTS[DEPT].name)}${s.uvfin ? ` · UVFIN <b>${esc(s.uvfin)}</b>` : ''}</p></div></div>
     ${s.profile_missing && s.profile_missing.length ? `<div class="notice" style="margin:0 0 18px"><div class="cal" aria-hidden="true"><i>ACTION</i><b>!</b></div><div><h3>Complete your profile</h3>
       <p>Your bill cannot be generated until you add: <strong>${esc(s.profile_missing.join(', '))}</strong>. <a href="#/f/profile">Open My Profile →</a></p></div></div>` : ''}
     <div class="panel"><h3>My departments</h3><div class="dept-tabs">
@@ -407,13 +496,14 @@ F.dashboard = async () => {
       ${others.length ? `<select id="joinSel"><option value="">+ Teach in another department…</option>${others.map((k) => `<option value="${k}">${k} – ${esc(DEPTS[k].name)}</option>`).join('')}</select>` : ''}
     </div></div>
     <div class="stats">
-      <div class="stat"><div class="n">${s.active_subjects}</div><div class="l">Active subjects</div></div>
-      <div class="stat"><div class="n">${s.pending_offers}</div><div class="l">Offers awaiting reply</div></div>
-      <div class="stat"><div class="n">${s.lectures}</div><div class="l">Lectures logged</div></div>
+      <div class="stat"><div class="n">${s.active_subjects}</div><div class="l">Allocated subjects</div></div>
+      <div class="stat"><div class="n">${hrs(s.hours_this_month)}</div><div class="l">Hours this month</div></div>
+      <div class="stat"><div class="n">${s.lectures}</div><div class="l">Classes logged</div></div>
       <div class="stat"><div class="n">${money(s.paid)}</div><div class="l">Honorarium paid</div></div>
     </div>
-    <div class="panel"><h3>Recent appointments</h3>${table(['Subject', 'Programme', 'Session', 'Status'],
-    appts.slice(0, 5).map((a) => `<tr><td>${esc(a.code)} – ${esc(a.subject_name)}</td><td>${esc(a.program)}</td><td>${esc(a.session)}</td><td>${badge(a.status)}</td></tr>`))}</div>`;
+    <div class="panel"><h3>My subjects</h3>${table(['Subject', 'Programme', 'Session', 'Type', '#Rate', 'Status'],
+    appts.filter((a) => a.status !== 'revoked').slice(0, 8).map((a) => `<tr><td>${esc(a.code)} – ${esc(a.subject_name)}</td><td>${esc(a.program)} ${a.semester ? 'Sem ' + esc(a.semester) : ''}${a.section ? ' · Sec ' + esc(a.section) : ''}</td>
+      <td>${esc(a.session)}</td><td>${esc(a.type)}</td><td class="num">${a.rate_per_hour ? '₹' + rupees(a.rate_per_hour) + '/hr' : money(a.rate_per_lecture) + '/lec'}</td><td>${badge(a.status === 'accepted' ? 'active' : a.status)}</td></tr>`))}</div>`;
   $$('[data-sw]').forEach((b) => (b.onclick = () => { if (b.dataset.sw !== DEPT) switchDept(b.dataset.sw); }));
   if ($('#joinSel')) $('#joinSel').onchange = (e) => { if (e.target.value) switchDept(e.target.value); };
 };
@@ -441,40 +531,54 @@ F.profile = async () => {
 F.appointments = async () => {
   const c = shell('appointments');
   const rows = await api('/my/appointments');
-  c.innerHTML = `<div class="page-head"><div><h2>Appointments</h2><p class="muted">Accept an offer to start logging lectures.</p></div></div>
-    <div class="panel">${table(['Letter No.', 'Subject', 'Programme / Sem', 'Session', '#Rate / lecture', 'Lectures', 'Status', ''],
-    rows.map((a) => `<tr><td>${esc(a.letter_no)}</td><td>${esc(a.code)} – ${esc(a.subject_name)}</td><td>${esc(a.program)} ${esc(a.semester || '')}</td>
-      <td>${esc(a.session)}</td><td class="num">${money(a.rate_per_lecture)}</td><td>${a.lectures_logged}${a.max_lectures ? ' / ' + a.max_lectures : ''}</td><td>${badge(a.status)}</td>
+  c.innerHTML = `<div class="page-head"><div><h2>My Subjects</h2><p class="muted">Subjects allocated to you by the Program Incharge.</p></div></div>
+    <div class="panel">${table(['Subject', 'Programme / Sem / Sec', 'Session', 'Type', '#Rate', 'Classes', 'Status', ''],
+    rows.map((a) => `<tr><td><b>${esc(a.code)}</b> – ${esc(a.subject_name)}</td><td>${esc(a.program)} ${a.semester ? 'Sem ' + esc(a.semester) : ''}${a.section ? ' · Sec ' + esc(a.section) : ''}</td>
+      <td>${esc(a.session)}</td><td>${esc(a.type)}</td><td class="num">${a.rate_per_hour ? '₹' + rupees(a.rate_per_hour) + '/hr' : money(a.rate_per_lecture) + '/lec'}</td><td>${a.lectures_logged}${a.max_lectures ? ' / ' + a.max_lectures : ''}</td>
+      <td>${badge(a.status === 'accepted' ? 'active' : a.status)}</td>
       <td class="actions">${a.status === 'offered' ? `<button class="btn sm ok" data-acc="${a.id}">Accept</button><button class="btn sm ghost" data-dec="${a.id}">Decline</button>` : ''}
       <a class="btn sm ghost" href="#/letter/${a.id}">Letter</a></td></tr>`))}</div>`;
-  $$('[data-acc]').forEach((b) => (b.onclick = async () => { await run(() => api(`/my/appointments/${b.dataset.acc}/respond`, { method: 'POST', body: { accept: true } }), 'Appointment accepted'); F.appointments(); }));
-  $$('[data-dec]').forEach((b) => (b.onclick = async () => { if (!confirm('Decline this appointment?')) return; await run(() => api(`/my/appointments/${b.dataset.dec}/respond`, { method: 'POST', body: { accept: false } }), 'Declined'); F.appointments(); }));
+  $$('[data-acc]').forEach((b) => (b.onclick = async () => { await run(() => api(`/my/appointments/${b.dataset.acc}/respond`, { method: 'POST', body: { accept: true } }), 'Accepted'); F.appointments(); }));
+  $$('[data-dec]').forEach((b) => (b.onclick = async () => { if (!confirm('Decline this subject?')) return; await run(() => api(`/my/appointments/${b.dataset.dec}/respond`, { method: 'POST', body: { accept: false } }), 'Declined'); F.appointments(); }));
 };
 
+let F_MONTH = null, F_DAY = '';
 F.lectures = async () => {
   const c = shell('lectures');
-  const [appts, lecs] = await Promise.all([api('/my/appointments'), api('/my/lectures')]);
+  const month = F_MONTH || thisMonth();
+  const [appts, all] = await Promise.all([api('/my/appointments'), api('/my/lectures')]);
   const active = appts.filter((a) => a.status === 'accepted');
-  c.innerHTML = `<div class="page-head"><div><h2>Lecture Log</h2><p class="muted">Log each lecture after you take it. The office verifies it before billing.</p></div></div>
-    <div class="panel"><h3>Add a lecture</h3>${active.length ? `<form id="f"><div class="grid2">
-      <div class="field"><label>Subject</label><select name="appointment_id" required>${active.map((a) => `<option value="${a.id}">${esc(a.code)} – ${esc(a.subject_name)} (${esc(a.program)}, ${esc(a.session)})</option>`).join('')}</select></div>
-      <div class="field"><label>Date</label><input name="lecture_date" type="date" max="${new Date().toLocaleDateString('en-CA')}" required></div>
-      <div class="field"><label>Hours</label><input name="hours" type="number" step="0.5" min="0.5" max="8" value="1"></div>
-      <div class="field"><label>Topic covered</label><input name="topic" required></div>
-    </div><button class="btn">Add Lecture</button></form>` : '<p class="muted">You have no accepted appointment yet.</p>'}</div>
-    <div class="panel"><h3>Logged lectures</h3>${table(['Date', 'Subject', 'Topic', 'Hours', 'Status', 'Remarks', ''],
-    lecs.map((l) => `<tr><td>${d(l.lecture_date)}</td><td>${esc(l.code)}</td><td>${esc(l.topic)}</td><td>${esc(l.hours)}</td>
-      <td>${badge(l.billed ? 'billed' : l.status)}</td><td>${esc(l.remarks || '')}</td>
-      <td>${l.status === 'submitted' ? `<button class="btn sm ghost" data-del="${l.id}">Remove</button>` : ''}</td></tr>`))}</div>`;
-  if ($('#f')) $('#f').onsubmit = async (e) => { e.preventDefault(); await run(() => api('/my/lectures', { method: 'POST', body: formData(e.target) }), 'Lecture logged'); F.lectures(); };
-  $$('[data-del]').forEach((b) => (b.onclick = async () => { await run(() => api('/my/lectures/' + b.dataset.del, { method: 'DELETE' }), 'Removed'); F.lectures(); }));
+  const list = all.filter((l) => String(l.lecture_date).slice(0, 7) === month).sort((p, q) => (p.lecture_date + p.start_time).localeCompare(q.lecture_date + q.start_time));
+  const counted = list.filter((l) => l.status !== 'rejected');
+  const totals = { classes: counted.length, hours: counted.reduce((t, l) => t + Number(l.hours || 0), 0), amount: counted.reduce((t, l) => t + Number(l.amount || 0), 0) };
+  c.innerHTML = `<div class="page-head"><div><h2>Attendance</h2><p class="muted">Record each class with its start and end time. The office verifies it before the bill.</p></div>
+      <div class="actions"><input type="month" id="mon" value="${month}" max="${thisMonth()}"><button class="btn sm ghost" id="csv">Export</button></div></div>
+    ${statCards(totals)}
+    <div class="panel att-grid"><div><h3>${esc(monthLabel(month))}</h3>${calendar(month, list, (dt) => { F_DAY = dt; $('#cf') && ($('#cf').lecture_date.value = dt); $$('.cal-d').forEach((x) => x.classList.toggle('on', x.dataset.day === dt)); }, F_DAY)}</div>
+      <div><h3>Add a class</h3>${classForm(active, F_DAY && F_DAY.startsWith(month) ? F_DAY : '')}</div></div>
+    <div class="panel"><h3>Classes in ${esc(monthLabel(month))}</h3>${table(ATT_HEAD, attendanceRows(list, (l) => l.status === 'submitted'))}</div>`;
+  $('#mon').onchange = (e) => { F_MONTH = e.target.value || thisMonth(); F_DAY = ''; F.lectures(); };
+  $('#csv').onclick = () => attendanceCSV('my', month, list);
+  wireClassForm(async (fd) => { await run(() => api('/my/lectures', { method: 'POST', body: fd }), 'Class submitted for verification'); F_DAY = fd.lecture_date; F_MONTH = fd.lecture_date.slice(0, 7); F.lectures(); });
+  $$('[data-clear]').forEach((b) => (b.onclick = async () => { if (!confirm('Remove this class?')) return; await run(() => api('/my/lectures/' + b.dataset.clear, { method: 'DELETE' }), 'Removed'); F.lectures(); }));
 };
 
 F.bills = async () => {
   const c = shell('bills');
   const rows = await api('/my/bills');
-  c.innerHTML = `<div class="page-head"><div><h2>Honorarium Bills</h2></div></div><div class="panel">${table(['Bill No.', 'Period', '#Lectures', '#Amount', 'Status', ''],
-    rows.map((b) => `<tr><td>${b.id}</td><td>${d(b.period_from)} – ${d(b.period_to)}</td><td class="num">${b.total_lectures}</td><td class="num">${money(b.total_amount)}</td><td>${badge(b.status)}</td><td><a class="btn sm ghost" href="#/bill/${b.id}">View / Print</a></td></tr>`))}</div>`;
+  const last = new Date(); last.setDate(0);
+  const prev = last.toLocaleDateString('en-CA').slice(0, 7);
+  c.innerHTML = `<div class="page-head"><div><h2>My Bills</h2><p class="muted">Generate your Annexure-IV bill for a month after the office has verified your classes, then print and sign it.</p></div></div>
+    <div class="panel"><h3>Generate bill</h3><form id="f" class="inline-form"><div class="field"><label>Month</label><input type="month" name="month" value="${prev}" max="${thisMonth()}" required></div>
+      <button class="btn">Generate Bill</button></form></div>
+    <div class="panel">${table(['Bill No.', 'Month', '#Classes', '#Hours', '#Amount', 'Status', ''],
+    rows.map((b) => `<tr><td>${b.id}</td><td>${esc(monthLabel(b.month || String(b.period_from).slice(0, 7)))}</td><td class="num">${b.total_lectures}</td><td class="num">${Number(b.total_hours || 0) || ''}</td><td class="num">${money(b.total_amount)}</td><td>${badge(b.status)}</td><td><a class="btn sm ghost" href="#/bill/${b.id}">View / Print</a></td></tr>`))}</div>`;
+  $('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await run(() => api('/my/bills', { method: 'POST', body: formData(e.target) }));
+    toast(`Bill generated: ${hrs(r.total_hours)}, ${money(r.total_amount)}`);
+    location.hash = '#/bill/' + r.id;
+  };
 };
 
 F.password = () => {
@@ -498,99 +602,252 @@ F.password = () => {
   };
 };
 
-// ===== admin pages =====
+// ===== admin (Program Incharge) pages =====
 const A = {};
+const decide = async (id, status, after) => { await run(() => api('/admin/faculty/' + id, { method: 'PATCH', body: { status } }), status === 'approved' ? 'Approved' : 'Updated'); after(); };
 A.dashboard = async () => {
   const c = shell('dashboard');
-  const s = await api('/admin/stats');
+  const [s, pending] = await Promise.all([api('/admin/stats'), api('/admin/faculty?status=pending')]);
   const card = (n, l, href) => `<a class="stat" href="${href}" style="color:inherit"><div class="n">${n}</div><div class="l">${l}</div></a>`;
-  c.innerHTML = `<div class="page-head"><div><h2>Administrator Dashboard</h2><p class="muted">${esc(CONFIG.institute)}</p></div></div>
+  c.innerHTML = `<div class="page-head"><div><h2>Welcome ${esc(session.user.name)}</h2><p class="muted">Overview for ${esc(monthLabel(thisMonth()))} · ${esc(CONFIG.institute)}</p></div>
+      <span class="badge completed">Session ${esc(s.session)}</span></div>
     <div class="stats">
-      ${card(s.pending_registrations, 'Registrations to approve', '#/a/faculty')}
-      ${card(s.reset_requests, 'Password reset requests', '#/a/faculty')}
+      ${card(s.pending_registrations, 'Faculty awaiting approval', '#/a/faculty')}
       ${card(s.faculty, 'Approved faculty', '#/a/faculty')}
-      ${card(s.subjects, 'Subjects', '#/a/subjects')}
-      ${card(s.active_appointments, 'Active appointments', '#/a/appointments')}
-      ${card(s.lectures_to_verify, 'Lectures to verify', '#/a/lectures')}
+      ${card(s.active_appointments, 'Active subject allocations', '#/a/appointments')}
+      ${card(s.lectures_to_verify, 'Classes to verify', '#/a/lectures')}
+      ${card(hrs(s.hours_this_month), 'Hours this month', '#/a/attendance')}
+      ${card(s.bills_this_month, 'Bills this month', '#/a/bills')}
       ${card(money(s.unpaid_amount), 'Bills not yet paid', '#/a/bills')}
+      ${card(s.reset_requests, 'Password reset requests', '#/a/faculty')}
     </div>
-    <div class="panel"><h3>Workflow</h3><p class="muted" style="margin:0">Approve registration → Add subjects → Issue appointment → Faculty accepts & logs lectures → Verify lectures → Generate bill → Approve → Mark paid</p></div>`;
+    <div class="panel"><h3>Faculty remaining for registration approval <span class="badge pending">${pending.length}</span></h3>
+      ${pending.length ? table(['Faculty Name', 'UVFIN', 'Qualification', 'Registered', ''], pending.map((f) => `<tr><td><b>${esc(f.name)}</b><br><span class="muted">${esc(f.email)}</span></td>
+        <td>${esc(f.uvfin || '—')}</td><td>${esc(f.qualification || '')}</td><td>${d(f.joined_at)}</td>
+        <td class="actions"><button class="btn sm ghost" data-view="${f.id}">View</button><button class="btn sm ok" data-ok="${f.id}">Approve</button><button class="btn sm ghost" data-no="${f.id}">Reject</button></td></tr>`))
+        : '<div class="empty">No faculty pending approval right now.</div>'}</div>`;
+  $$('[data-ok]').forEach((b) => (b.onclick = () => decide(b.dataset.ok, 'approved', A.dashboard)));
+  $$('[data-no]').forEach((b) => (b.onclick = () => { if (confirm('Reject this registration?')) decide(b.dataset.no, 'rejected', A.dashboard); }));
+  $$('[data-view]').forEach((b) => (b.onclick = () => facultyProfile(b.dataset.view, A.dashboard)));
 };
 
-A.faculty = async (filter = 'pending') => {
-  const c = shell('faculty');
-  const rows = await api('/admin/faculty' + (filter === 'all' ? '' : '?status=' + filter));
-  c.innerHTML = `<div class="page-head"><div><h2>Faculty</h2><p class="muted">PAN and account numbers are masked; click Show to reveal.</p></div></div>
-    <div class="tabs">${['pending', 'approved', 'rejected', 'all'].map((t) => `<button data-tab="${t}" class="${t === filter ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
-    <div class="panel">${table(['Name', 'Contact', 'Designation / Org', 'Also teaches in', 'PAN / Aadhaar', 'Bank', 'Status', ''],
-    rows.map((f) => `<tr><td><b>${esc(f.name)}</b>${f.reset_requested ? '<br><span class="badge pending">reset requested</span>' : ''}</td>
-      <td>${esc(f.email)}<br><span class="muted">${esc(f.phone || '')}</span></td>
-      <td>${esc(f.designation || '')}<br><span class="muted">${esc(f.organization || '')}</span></td><td>${esc(f.other_depts || '—')}</td>
-      <td><span data-pan="${f.id}">${esc(f.pan)}</span>${f.pan || f.aadhaar ? `<button class="reveal" data-rev="${f.id}">Show</button>` : ''}<br><span class="muted" data-aad="${f.id}">${esc(f.aadhaar || '')}</span>
-        ${f.profile_missing && f.profile_missing.length ? `<br><span class="badge pending" title="${esc(f.profile_missing.join(', '))}">profile incomplete</span>` : ''}</td>
-      <td>${esc(f.bank_name || '')}<br><span class="muted" data-acct="${f.id}">${esc(f.account_no)}</span> <span class="muted">${esc(f.ifsc || '')}</span></td>
-      <td>${badge(f.status)}</td>
-      <td class="actions">${f.status !== 'approved' ? `<button class="btn sm ok" data-st="approved" data-id="${f.id}">Approve</button>` : ''}
-        ${f.status !== 'rejected' ? `<button class="btn sm ghost" data-st="rejected" data-id="${f.id}">Reject</button>` : ''}
-        <button class="btn sm ghost" data-reset="${f.id}">Reset password</button></td></tr>`))}</div>`;
-  $$('[data-tab]').forEach((b) => (b.onclick = () => A.faculty(b.dataset.tab)));
-  $$('[data-st]').forEach((b) => (b.onclick = async () => { await run(() => api('/admin/faculty/' + b.dataset.id, { method: 'PATCH', body: { status: b.dataset.st } }), 'Updated'); A.faculty(filter); }));
-  $$('[data-rev]').forEach((b) => (b.onclick = async () => {
-    const r = await run(() => api(`/admin/faculty/${b.dataset.rev}/reveal`));
-    $(`[data-pan="${b.dataset.rev}"]`).textContent = r.pan || ''; $(`[data-acct="${b.dataset.rev}"]`).textContent = r.account_no || ''; $(`[data-aad="${b.dataset.rev}"]`).textContent = r.aadhaar || ''; b.remove();
-  }));
-  $$('[data-reset]').forEach((b) => (b.onclick = async () => {
+// Faculty profile dialog: details, UVFIN, enable/disable, allocations
+async function facultyProfile(id, after) {
+  const f = await run(() => api('/admin/faculty/' + id));
+  const row = (l, v) => `<div><span class="muted">${l}</span><b>${v || '—'}</b></div>`;
+  const dlg = sheet('Faculty Profile & Actions', `
+    <div class="prof-top"><div><span class="muted">FACULTY MEMBER</span><h3>${esc(f.name)}</h3></div>
+      <div class="kv">${row('Qualification', esc(f.qualification))}${row('UVFIN', esc(f.uvfin))}${row('Registered', d(f.created_at))}${row('Last login', f.last_login ? d(f.last_login) : '')}
+        ${row('Approval', badge(f.status))}${row('Account', f.active ? '<span class="badge approved">Active</span>' : '<span class="badge rejected">Disabled</span>')}</div>
+      ${f.active_by ? `<p class="muted small">${f.active ? 'Enabled' : 'Disabled'} by ${esc(f.active_by)}</p>` : ''}</div>
+    <h4>Personal information</h4><div class="kv">${row('E-mail', esc(f.email))}${row('Phone', esc(f.phone))}${row('Designation', esc(f.designation))}${row('Organization', esc(f.organization))}${row('Address', esc(f.address))}</div>
+    <h4>Bank &amp; identity <button class="reveal" id="pRev">Show</button></h4>
+    <div class="kv">${row('Bank', esc(f.bank_name))}${row('Account No.', `<span id="pAcct">${esc(f.account_no)}</span>`)}${row('IFSC', esc(f.ifsc))}${row('PAN', `<span id="pPan">${esc(f.pan)}</span>`)}${row('Aadhaar', `<span id="pAad">${esc(f.aadhaar)}</span>`)}${row('TDS %', esc(f.tds_percent))}</div>
+    ${f.profile_missing.length ? `<p class="badge pending">Profile incomplete: ${esc(f.profile_missing.join(', '))}</p>` : ''}
+    <h4>Subjects allocated (${f.allocations.length})</h4>
+    ${f.allocations.length ? `<ul class="plain">${f.allocations.map((a) => `<li>${esc(a.code)} – ${esc(a.subject_name)} · ${esc(a.program)} ${a.semester ? 'Sem ' + esc(a.semester) : ''}${a.section ? ' Sec ' + esc(a.section) : ''} · ${esc(a.type)} · ${a.rate_per_hour ? '₹' + rupees(a.rate_per_hour) + '/hr' : ''} · ${esc(a.session)}</li>`).join('')}</ul>` : '<p class="muted">None yet.</p>'}
+    <h4>Assign UVFIN</h4><form id="uvf" class="inline-form"><div class="field"><input name="uvfin" value="${esc(f.uvfin || '')}" maxlength="20" placeholder="Leave empty to create one automatically" style="text-transform:uppercase"></div><button class="btn sm">Assign UVFIN</button></form>
+    <div class="sheet-actions">
+      <button class="btn sm ${f.active ? 'danger' : 'ok'}" id="pAct">${f.active ? 'Disable Faculty' : 'Enable Faculty'}</button>
+      ${f.status === 'approved' ? `<a class="btn sm ghost" href="#/a/appointments" id="pAlloc">Allocate Subject</a>` : `<button class="btn sm ok" id="pApprove">Approve</button>`}
+      <button class="btn sm ghost" id="pEdit">Edit details</button><button class="btn sm ghost" id="pReset">Reset password</button>
+    </div>`, true);
+  $('#pRev', dlg).onclick = async () => { const r = await run(() => api(`/admin/faculty/${id}/reveal`)); $('#pAcct', dlg).textContent = r.account_no || ''; $('#pPan', dlg).textContent = r.pan || ''; $('#pAad', dlg).textContent = r.aadhaar || ''; $('#pRev', dlg).remove(); };
+  $('#uvf', dlg).onsubmit = async (e) => { e.preventDefault(); const r = await run(() => api(`/admin/faculty/${id}/uvfin`, { method: 'POST', body: formData(e.target) })); toast('UVFIN ' + r.uvfin + ' assigned'); facultyProfile(id, after); after && after(); };
+  $('#pAct', dlg).onclick = async () => { if (f.active && !confirm(`Disable ${f.name}? They will not be able to sign in to ${DEPT}.`)) return; await run(() => api(`/admin/faculty/${id}/active`, { method: 'PATCH', body: { active: !f.active } }), f.active ? 'Disabled' : 'Enabled'); facultyProfile(id, after); after && after(); };
+  if ($('#pAlloc', dlg)) $('#pAlloc', dlg).onclick = () => { ALLOC_FAC = id; closeModal(); };
+  if ($('#pApprove', dlg)) $('#pApprove', dlg).onclick = async () => { closeModal(); await decide(id, 'approved', after); };
+  $('#pEdit', dlg).onclick = () => editFaculty(f, after);
+  $('#pReset', dlg).onclick = async () => {
     if (!confirm('Reset this faculty member\'s password?')) return;
-    const r = await run(() => api(`/admin/faculty/${b.dataset.reset}/reset-password`, { method: 'POST' }));
-    prompt('Temporary password – share it with the faculty member (they should change it after signing in):', r.temporary_password);
-    A.faculty(filter);
+    const r = await run(() => api(`/admin/faculty/${id}/reset-password`, { method: 'POST' }));
+    prompt('Temporary password – share it privately with the faculty member (they must change it after signing in):', r.temporary_password);
+  };
+}
+function editFaculty(f, after) {
+  const dlg = sheet('Edit faculty details', `<form id="ef">${billDetailsForm(f)}<p class="muted small">Masked values (•••) stay unchanged unless you type a new value.</p><button class="btn">Save changes</button></form>`, true);
+  $('#ef', dlg).onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = formData(e.target);
+    await run(() => api(`/admin/faculty/${f.id}/profile`, { method: 'PUT', body: fd }), 'Details saved');
+    closeModal(); after && after();
+  };
+}
+
+let ALLOC_FAC = null;
+const FAC_STATE = { status: 'approved', active: '', q: '' };
+A.faculty = async () => {
+  const c = shell('faculty');
+  const st = FAC_STATE;
+  const rows = await api(`/admin/faculty?status=${st.status}&active=${st.active}&q=${encodeURIComponent(st.q)}`);
+  c.innerHTML = `<div class="page-head"><div><h2>Faculty Management</h2><p class="muted">All registered visiting faculty members in ${esc(DEPT)}</p></div>
+      <div class="actions"><button class="btn sm ghost" id="exp">Export</button><button class="btn sm" id="pend">Review Pending Approvals</button></div></div>
+    <form class="panel filters" id="flt"><input type="search" name="q" value="${esc(st.q)}" placeholder="Search by name, e-mail or UVFIN…">
+      <select name="status">${[['approved', 'Approved Faculty'], ['pending', 'Pending Approval'], ['rejected', 'Rejected Applications'], ['all', 'All Faculty (Except Rejected)']].map(([v, l]) => `<option value="${v}" ${v === st.status ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select name="active">${[['', 'Any status'], ['active', 'Active'], ['inactive', 'Inactive']].map(([v, l]) => `<option value="${v}" ${v === st.active ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <button class="btn sm">Filter</button></form>
+    <div class="panel">${table(['UVFIN', 'Faculty Name', 'Qualification', 'Status', 'Allocate Subject', 'Actions'],
+    rows.map((f) => `<tr><td>${f.uvfin ? esc(f.uvfin) : '<span class="badge pending">Pending</span>'}</td>
+      <td><b>${esc(f.name)}</b><br><span class="muted">${esc(f.email)}</span>${f.reset_requested ? '<br><span class="badge pending">reset requested</span>' : ''}${f.other_depts ? `<br><span class="muted">Also in ${esc(f.other_depts)}</span>` : ''}</td>
+      <td>${esc(f.qualification || '')}</td>
+      <td>${f.status !== 'approved' ? badge(f.status) : f.active ? '<span class="badge approved">Active</span>' : '<span class="badge rejected">Inactive</span>'}${f.active_by ? `<br><span class="muted small">${f.active ? 'Enabled' : 'Disabled'} by ${esc(f.active_by)}</span>` : ''}</td>
+      <td>${f.status === 'approved' && f.active ? `<button class="btn sm ok" data-alloc="${f.id}">Allocate Subject</button>` : ''}</td>
+      <td class="actions"><button class="btn sm ghost" data-view="${f.id}">View</button>
+        ${f.status === 'pending' ? `<button class="btn sm ok" data-ok="${f.id}">Approve</button><button class="btn sm ghost" data-no="${f.id}">Reject</button>` : ''}
+        ${f.status === 'rejected' ? `<button class="btn sm ghost" data-ok="${f.id}">Approve</button>` : ''}
+        ${f.status === 'approved' ? `<button class="btn sm ${f.active ? 'ghost' : 'ok'}" data-act="${f.id}" data-on="${f.active ? '' : '1'}">${f.active ? 'Disable' : 'Enable'}</button>` : ''}</td></tr>`))}
+      <p class="muted small">Showing ${rows.length} record${rows.length === 1 ? '' : 's'}</p></div>`;
+  $('#flt').onsubmit = (e) => { e.preventDefault(); Object.assign(FAC_STATE, formData(e.target)); A.faculty(); };
+  $('#flt').status.onchange = $('#flt').active.onchange = () => $('#flt').requestSubmit();
+  $('#pend').onclick = () => { FAC_STATE.status = 'pending'; A.faculty(); };
+  $('#exp').onclick = () => downloadCSV(`faculty-${DEPT}.csv`, [['UVFIN', 'Name', 'E-mail', 'Phone', 'Qualification', 'Designation', 'Organization', 'Approval', 'Active', 'Bank', 'IFSC', 'Registered']]
+    .concat(rows.map((f) => [f.uvfin, f.name, f.email, f.phone, f.qualification, f.designation, f.organization, f.status, f.active ? 'Active' : 'Inactive', f.bank_name, f.ifsc, isoDay(f.joined_at)])));
+  $$('[data-view]').forEach((b) => (b.onclick = () => facultyProfile(b.dataset.view, A.faculty)));
+  $$('[data-ok]').forEach((b) => (b.onclick = () => decide(b.dataset.ok, 'approved', A.faculty)));
+  $$('[data-no]').forEach((b) => (b.onclick = () => { if (confirm('Reject this registration?')) decide(b.dataset.no, 'rejected', A.faculty); }));
+  $$('[data-alloc]').forEach((b) => (b.onclick = () => { ALLOC_FAC = b.dataset.alloc; location.hash = '#/a/appointments'; }));
+  $$('[data-act]').forEach((b) => (b.onclick = async () => {
+    const on = !!b.dataset.on;
+    if (!on && !confirm(`Disable this faculty member? They will not be able to sign in to ${DEPT}.`)) return;
+    await run(() => api(`/admin/faculty/${b.dataset.act}/active`, { method: 'PATCH', body: { active: on } }), on ? 'Enabled' : 'Disabled'); A.faculty();
   }));
 };
 
 A.subjects = async () => {
   const c = shell('subjects');
   const rows = await api('/admin/subjects');
-  c.innerHTML = `<div class="page-head"><h2>Subjects</h2></div>
+  const progs = [...new Set(rows.map((r) => r.program))];
+  c.innerHTML = `<div class="page-head"><div><h2>Subject List</h2><p class="muted">Programmes, semesters and subject codes of ${esc(DEPT)}. Subjects are allocated to faculty from this list.</p></div></div>
+    <div class="grid2 top">
     <div class="panel"><h3>Add subject</h3><form id="f"><div class="grid2">
-      <div class="field"><label>Code *</label><input name="code" required placeholder="IC-1201"></div>
-      <div class="field"><label>Subject name *</label><input name="name" required></div>
-      <div class="field"><label>Programme *</label><input name="program" required placeholder="MCA 5 Yrs" list="progs"></div>
-      <div class="field"><label>Semester</label><input name="semester" placeholder="II"></div>
-    </div><datalist id="progs">${[...new Set(rows.map((r) => r.program))].map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+      <div class="field"><label>Code *</label><input name="code" required placeholder="IC-501D" maxlength="20"></div>
+      <div class="field"><label>Subject name *</label><input name="name" required maxlength="150"></div>
+      <div class="field"><label>Programme *</label><input name="program" required placeholder="MCA" list="progs" maxlength="80"></div>
+      <div class="field"><label>Semester</label><select name="semester"><option value="">—</option>${Array.from({ length: 10 }, (_, i) => `<option>${i + 1}</option>`).join('')}</select></div>
+    </div><datalist id="progs">${progs.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
     <button class="btn">Add Subject</button></form></div>
-    <div class="panel">${table(['Code', 'Subject', 'Programme', 'Semester', ''], rows.map((s) => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td><td>${esc(s.program)}</td><td>${esc(s.semester || '')}</td><td><button class="btn sm ghost" data-del="${s.id}">Delete</button></td></tr>`))}</div>`;
+    <div class="panel"><h3>Add many at once</h3><form id="bf"><div class="field"><label>One subject per line: <code>code, name, programme, semester</code> (copy from Excel works too)</label>
+      <textarea name="text" rows="6" placeholder="IC-101, Mathematics-I, MCA, 1&#10;IC-103B, Digital Electronics, MCA, 1"></textarea></div><button class="btn">Import</button></form></div></div>
+    <div class="panel"><div class="filters"><select id="pf"><option value="">All programmes</option>${progs.map((p) => `<option>${esc(p)}</option>`).join('')}</select>
+      <input type="search" id="sq" placeholder="Search code or name…"></div>
+      <div id="st">${table(['Code', 'Subject', 'Programme', 'Semester', ''], rows.map((s) => `<tr data-p="${esc(s.program)}" data-k="${esc((s.code + ' ' + s.name).toLowerCase())}"><td>${esc(s.code)}</td><td>${esc(s.name)}</td><td>${esc(s.program)}</td><td>${esc(s.semester || '')}</td><td><button class="btn sm ghost" data-del="${s.id}">Delete</button></td></tr>`))}</div></div>`;
+  const filt = () => { const p = $('#pf').value, q = $('#sq').value.toLowerCase(); $$('#st tbody tr').forEach((tr) => { tr.hidden = (p && tr.dataset.p !== p) || (q && !tr.dataset.k.includes(q)); }); };
+  $('#pf').onchange = filt; $('#sq').oninput = filt;
   $('#f').onsubmit = async (e) => { e.preventDefault(); await run(() => api('/admin/subjects', { method: 'POST', body: formData(e.target) }), 'Subject added'); A.subjects(); };
+  $('#bf').onsubmit = async (e) => {
+    e.preventDefault();
+    const r = await run(() => api('/admin/subjects/bulk', { method: 'POST', body: formData(e.target) }));
+    modal({ title: 'Import finished', ok: !r.errors.length, text: `${r.added} added, ${r.skipped} already existed.${r.errors.length ? ' Problems: ' + r.errors.join('; ') : ''}`, buttons: [{ label: 'OK', primary: true, onClick: A.subjects }] });
+  };
   $$('[data-del]').forEach((b) => (b.onclick = async () => { if (!confirm('Delete this subject?')) return; await run(() => api('/admin/subjects/' + b.dataset.del, { method: 'DELETE' }), 'Deleted'); A.subjects(); }));
 };
 
+let ALLOC_SHOW_ALL = true;
 A.appointments = async () => {
   const c = shell('appointments');
-  const [rows, fac, subs] = await Promise.all([api('/admin/appointments'), api('/admin/faculty?status=approved'), api('/admin/subjects')]);
-  const yr = new Date().getFullYear(), sess = new Date().getMonth() >= 6 ? `July–Dec ${yr}` : `Jan–June ${yr}`;
-  c.innerHTML = `<div class="page-head"><h2>Appointments</h2></div>
-    <div class="panel"><h3>Issue appointment</h3>${fac.length && subs.length ? `<form id="f"><div class="grid3">
-      <div class="field"><label>Faculty *</label><select name="faculty_id" required>${fac.map((f) => `<option value="${f.id}">${esc(f.name)} (${esc(f.email)})</option>`).join('')}</select></div>
-      <div class="field"><label>Subject *</label><select name="subject_id" required>${subs.map((s) => `<option value="${s.id}">${esc(s.code)} – ${esc(s.name)} (${esc(s.program)})</option>`).join('')}</select></div>
-      <div class="field"><label>Session *</label><input name="session" value="${sess}" required></div>
-      <div class="field"><label>Rate per lecture (₹) *</label><input name="rate_per_lecture" type="number" min="1" step="0.01" value="1500" required></div>
-      <div class="field"><label>Max lectures</label><input name="max_lectures" type="number" min="1" placeholder="e.g. 40"></div>
-    </div><button class="btn">Issue Appointment</button></form>` : '<p class="muted">Approve at least one faculty member and add a subject first.</p>'}</div>
-    <div class="panel">${table(['Letter No.', 'Faculty', 'Subject', 'Session', '#Rate', 'Lectures', 'Status', ''],
-    rows.map((a) => `<tr><td>${esc(a.letter_no)}</td><td>${esc(a.faculty_name)}</td><td>${esc(a.code)} – ${esc(a.subject_name)}<br><span class="muted">${esc(a.program)} ${esc(a.semester || '')}</span></td>
-      <td>${esc(a.session)}</td><td class="num">${money(a.rate_per_lecture)}</td><td>${a.lectures_logged}${a.max_lectures ? ' / ' + a.max_lectures : ''}</td><td>${badge(a.status)}</td>
-      <td class="actions"><a class="btn sm ghost" href="#/letter/${a.id}">Letter</a>${a.status === 'accepted' ? `<button class="btn sm ghost" data-done="${a.id}">Mark completed</button>` : ''}</td></tr>`))}</div>`;
-  if ($('#f')) $('#f').onsubmit = async (e) => { e.preventDefault(); await run(() => api('/admin/appointments', { method: 'POST', body: formData(e.target) }), 'Appointment issued'); A.appointments(); };
-  $$('[data-done]').forEach((b) => (b.onclick = async () => { await run(() => api('/admin/appointments/' + b.dataset.done, { method: 'PATCH', body: { status: 'completed' } }), 'Marked completed'); A.appointments(); }));
+  const [rows, fac, subs] = await Promise.all([api('/admin/appointments'), api('/admin/faculty?status=approved&active=active'), api('/admin/subjects')]);
+  const progs = [...new Set(subs.map((s) => s.program))];
+  const pre = ALLOC_FAC; ALLOC_FAC = null;
+  const shown = rows.filter((a) => (ALLOC_SHOW_ALL || !pre || String(a.faculty_id) === String(pre)));
+  c.innerHTML = `<div class="page-head"><div><h2>Subject Allocation</h2><p class="muted">Assign subjects to faculty members with type and per-hour rate</p></div></div>
+    <div class="panel"><h3>Assign New Subject</h3>${fac.length && subs.length ? `<form id="f">
+      <div class="field"><label>Select Faculty (Name or UVFIN) *</label>${facultyPicker(fac, pre)}</div>
+      <div class="grid3">
+        <div class="field"><label>Program Name *</label><select name="program" required><option value="">Select Program</option>${progs.map((p) => `<option>${esc(p)}</option>`).join('')}</select></div>
+        <div class="field"><label>Semester *</label><select name="semester" disabled><option value="">Select Sem</option></select></div>
+        <div class="field"><label>Section</label><select name="section"><option value="">N/A</option><option value="A">Section A</option><option value="B">Section B</option><option value="C">Section C</option></select></div>
+        <div class="field"><label>Academic Session *</label><select name="session">${sessionChoices().map((s, i) => `<option ${i === 1 ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+        <div class="field" style="grid-column:span 2"><label>Subject (Name – Code) *</label><select name="subject_id" required disabled><option value="">Select Subject</option></select></div>
+        <div class="field"><label>Type *</label><select name="type" required><option value="">Select…</option><option>Theory</option><option>Practical</option></select></div>
+        <div class="field"><label>Per Hour Rate (₹) *</label><select name="rate_per_hour" required><option value="">Select Rate…</option>${RATES.map((r) => `<option value="${r}">₹ ${r}</option>`).join('')}</select></div>
+      </div><button class="btn">Assign Subject</button></form>` : `<p class="muted">${subs.length ? 'No approved, active faculty yet.' : 'Add subjects in Subject List first.'}</p>`}</div>
+    <div class="panel"><div class="page-head" style="margin:0 0 10px"><h3 style="margin:0">Current Allocations (${shown.filter((a) => a.status !== 'revoked').length})</h3>
+      <div class="filters">${pre ? `<button class="btn sm ghost" id="tog">${ALLOC_SHOW_ALL ? 'Showing all faculty' : 'Showing selected faculty'}</button>` : ''}
+        <label class="muted small"><input type="checkbox" id="rv"> show revoked</label><input type="search" id="aq" placeholder="Search allocations…"></div></div>
+      <div id="at">${table(['Faculty', 'Course Details', 'Subject', 'Details', 'Session', 'Classes', 'Action'],
+      shown.map((a) => `<tr data-k="${esc((a.faculty_name + ' ' + a.faculty_email + ' ' + a.code + ' ' + a.subject_name + ' ' + a.program).toLowerCase())}" data-rv="${a.status === 'revoked' ? 1 : ''}" ${a.status === 'revoked' ? 'hidden' : ''}>
+        <td><b>${esc(a.faculty_name)}</b><br><span class="muted">${esc(a.faculty_email)}</span></td>
+        <td>${esc(a.program)}<br><span class="muted">${a.semester ? 'Sem ' + esc(a.semester) : ''}${a.section ? ' • Sec ' + esc(a.section) : ''}</span></td>
+        <td><b>${esc(a.code)}</b><br>${esc(a.subject_name)}</td>
+        <td><span class="badge ${a.type === 'Practical' ? 'pending' : 'completed'}">${esc(String(a.type).toUpperCase())}</span><br>${a.rate_per_hour ? '₹' + rupees(a.rate_per_hour) + '/hr' : money(a.rate_per_lecture) + '/lec'}</td>
+        <td>${esc(a.session)}</td><td>${a.lectures_logged}</td>
+        <td class="actions">${a.status === 'revoked' ? `${badge('revoked')}<button class="btn sm ghost" data-restore="${a.id}">Restore</button>` : `<button class="btn sm ghost" data-edit="${a.id}">Edit</button><button class="btn sm ghost" data-revoke="${a.id}">Revoke</button>`}
+          <a class="btn sm ghost" href="#/letter/${a.id}">Letter</a></td></tr>`))}</div></div>`;
+  const f = $('#f');
+  if (f) {
+    wirePicker(f);
+    const setSems = () => { const sems = [...new Set(subs.filter((s) => s.program === f.program.value).map((s) => s.semester))].sort((p, q) => +p - +q);
+      f.semester.innerHTML = '<option value="">Select Sem</option>' + sems.map((s) => `<option value="${esc(s)}">${s ? 'Semester ' + esc(s) : '(no semester)'}</option>`).join('');
+      f.semester.disabled = !f.program.value; setSubs(); };
+    const setSubs = () => { const list = subs.filter((s) => s.program === f.program.value && String(s.semester) === f.semester.value);
+      f.subject_id.innerHTML = '<option value="">Select Subject</option>' + list.map((s) => `<option value="${s.id}">${esc(s.name)} – ${esc(s.code)}</option>`).join('');
+      f.subject_id.disabled = !list.length;
+      if (list.length) { /* guess type from the name */ }
+    };
+    f.program.onchange = setSems; f.semester.onchange = setSubs;
+    f.subject_id.onchange = () => { const s = subs.find((x) => String(x.id) === f.subject_id.value); if (s && !f.type.value) f.type.value = /lab|practical/i.test(s.name) ? 'Practical' : 'Theory'; };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!f.faculty_id.value) return toast('Select a faculty member', true);
+      await run(() => api('/admin/appointments', { method: 'POST', body: formData(f) }), 'Subject assigned');
+      ALLOC_FAC = f.faculty_id.value; A.appointments();
+    };
+  }
+  const filt = () => { const q = $('#aq').value.toLowerCase(), rv = $('#rv').checked; $$('#at tbody tr').forEach((tr) => { tr.hidden = (q && !tr.dataset.k.includes(q)) || (!rv && tr.dataset.rv); }); };
+  $('#aq').oninput = filt; $('#rv').onchange = filt;
+  if ($('#tog')) $('#tog').onclick = () => { ALLOC_SHOW_ALL = !ALLOC_SHOW_ALL; ALLOC_FAC = pre; A.appointments(); };
+  $$('[data-revoke]').forEach((b) => (b.onclick = async () => { if (!confirm('Revoke this allocation? The faculty member can no longer record classes for it.')) return; await run(() => api('/admin/appointments/' + b.dataset.revoke, { method: 'PATCH', body: { status: 'revoked' } }), 'Revoked'); A.appointments(); }));
+  $$('[data-restore]').forEach((b) => (b.onclick = async () => { await run(() => api('/admin/appointments/' + b.dataset.restore, { method: 'PATCH', body: { status: 'accepted' } }), 'Restored'); A.appointments(); }));
+  $$('[data-edit]').forEach((b) => (b.onclick = () => {
+    const a = rows.find((x) => String(x.id) === b.dataset.edit);
+    const dlg = sheet('Edit Allocation', `<p><b>${esc(a.faculty_name)}</b> · ${esc(a.code)} – ${esc(a.subject_name)} (${esc(a.program)})</p><form id="ea"><div class="grid3">
+      <div class="field"><label>Section</label><select name="section">${['', 'A', 'B', 'C'].map((s) => `<option value="${s}" ${s === (a.section || '') ? 'selected' : ''}>${s ? 'Section ' + s : 'N/A'}</option>`).join('')}</select></div>
+      <div class="field"><label>Type</label><select name="type">${['Theory', 'Practical'].map((t) => `<option ${t === a.type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="field"><label>Per Hour Rate (₹)</label><select name="rate_per_hour">${RATES.concat(RATES.includes(+a.rate_per_hour) || !a.rate_per_hour ? [] : [+a.rate_per_hour]).map((r) => `<option value="${r}" ${+a.rate_per_hour === r ? 'selected' : ''}>₹ ${r}</option>`).join('')}</select></div>
+    </div><p class="muted small">The new rate applies to classes that are not yet on a bill.</p><button class="btn">Save</button></form>`);
+    $('#ea', dlg).onsubmit = async (e) => { e.preventDefault(); await run(() => api('/admin/appointments/' + a.id, { method: 'PATCH', body: formData(e.target) }), 'Allocation updated'); closeModal(); A.appointments(); };
+  }));
+};
+
+const ATT = { faculty: null, month: null, day: '', show: false };
+A.attendance = async () => {
+  const c = shell('attendance');
+  const fac = await api('/admin/faculty?status=approved');
+  const month = ATT.month || thisMonth();
+  c.innerHTML = `<div class="page-head"><div><h2>Attendance Records</h2><p class="muted">Choose a faculty member to see, add or clear their classes</p></div></div>
+    <div class="panel"><form id="pick" class="grid2"><div class="field"><label>Faculty Search</label>${facultyPicker(fac, ATT.faculty)}</div>
+      <div><div class="field"><label>Month</label><input type="month" name="month" value="${month}" max="${thisMonth()}"></div><button class="btn">Show Attendance</button></div></form></div>
+    <div id="attOut">${ATT.faculty ? '<div class="empty">Loading…</div>' : '<div class="empty">Search or select a faculty member above to view their attendance history.</div>'}</div>`;
+  wirePicker($('#pick'));
+  $('#pick').onsubmit = (e) => { e.preventDefault(); const fd = formData(e.target); ATT.faculty = fd.faculty_id; ATT.month = fd.month || thisMonth(); ATT.day = ''; A.attendance(); };
+  if (!ATT.faculty) return;
+  const r = await api(`/admin/attendance?faculty_id=${ATT.faculty}&month=${month}`);
+  const out = $('#attOut');
+  out.innerHTML = `<div class="page-head"><div><h2>${esc(r.faculty.name)}</h2><p class="muted">${esc(monthLabel(month))} · Session ${esc(sessionOf(month + '-01'))}${r.faculty.uvfin ? ' · UVFIN ' + esc(r.faculty.uvfin) : ''}${r.faculty.active ? '' : ' · <b>Disabled</b>'}</p></div>
+      <div class="actions"><button class="btn sm ${ATT.show ? 'ghost' : ''}" id="tgl">${ATT.show ? 'Hide Editor' : 'Add / Clear Attendance'}</button><button class="btn sm ghost" id="csv">Export</button>
+      ${r.bill && r.bill.id ? `<a class="btn sm ghost" href="#/bill/${r.bill.id}">Bill No. ${r.bill.id}</a>` : `<button class="btn sm ok" id="mkBill" ${r.totals.classes ? '' : 'disabled'}>Generate Bill</button>`}</div></div>
+    ${statCards(r.totals)}
+    ${ATT.show ? `<div class="panel att-grid"><div><h3>${esc(monthLabel(month))}</h3>${calendar(month, r.lectures, (dt) => { ATT.day = dt; $('#cf') && ($('#cf').lecture_date.value = dt); $$('.cal-d').forEach((x) => x.classList.toggle('on', x.dataset.day === dt)); }, ATT.day)}</div>
+      <div><h3>Record ${ATT.day ? 'for ' + dmy(ATT.day) : 'a class'}</h3>${r.bill && r.bill.id
+        ? `<div class="lock-note">The bill for ${esc(monthLabel(month))} is already generated (Bill No. ${r.bill.id}). To add or clear classes, delete that bill in Bill Generation first.</div>`
+        : `<p class="muted small">Classes entered here are marked verified.</p>${classForm(r.allocations, ATT.day)}`}</div></div>` : ''}
+    <div class="panel">${table(ATT_HEAD, attendanceRows(r.lectures, (l) => !l.billed))}</div>`;
+  $('#tgl').onclick = () => { ATT.show = !ATT.show; A.attendance(); };
+  $('#csv').onclick = () => attendanceCSV(r.faculty.name.replace(/\W+/g, '-'), month, r.lectures);
+  if ($('#mkBill')) $('#mkBill').onclick = async () => { const b = await run(() => api('/admin/bills', { method: 'POST', body: { faculty_id: ATT.faculty, month } })); toast(`Bill generated: ${money(b.total_amount)}`); location.hash = '#/bill/' + b.id; };
+  wireClassForm(async (fd) => { await run(() => api('/admin/attendance', { method: 'POST', body: fd }), 'Attendance submitted'); ATT.day = fd.lecture_date; ATT.month = fd.lecture_date.slice(0, 7); A.attendance(); });
+  $$('[data-clear]').forEach((b) => (b.onclick = async () => { if (!confirm('Clear this class from the attendance?')) return; await run(() => api('/admin/lectures/' + b.dataset.clear, { method: 'DELETE' }), 'Cleared'); A.attendance(); }));
 };
 
 A.lectures = async (filter = 'submitted') => {
   const c = shell('lectures');
   const rows = await api('/admin/lectures' + (filter === 'all' ? '' : '?status=' + filter));
-  c.innerHTML = `<div class="page-head"><h2>Lecture Verification</h2>${filter === 'submitted' && rows.length ? '<button class="btn sm ok" id="all">Verify all shown</button>' : ''}</div>
+  c.innerHTML = `<div class="page-head"><div><h2>Verify Attendance</h2><p class="muted">Classes submitted by faculty. Only verified classes go on a bill.</p></div>${filter === 'submitted' && rows.length ? '<button class="btn sm ok" id="all">Verify all shown</button>' : ''}</div>
     <div class="tabs">${['submitted', 'verified', 'rejected', 'all'].map((t) => `<button data-tab="${t}" class="${t === filter ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
-    <div class="panel">${table(['Date', 'Faculty', 'Subject', 'Topic', 'Hours', 'Status', ''],
-    rows.map((l) => `<tr><td>${d(l.lecture_date)}</td><td>${esc(l.faculty_name)}</td><td>${esc(l.code)}<br><span class="muted">${esc(l.program)}</span></td><td>${esc(l.topic)}</td><td>${esc(l.hours)}</td><td>${badge(l.status)}${l.remarks ? `<br><span class="muted">${esc(l.remarks)}</span>` : ''}</td>
-      <td class="actions">${l.status !== 'verified' ? `<button class="btn sm ok" data-v="${l.id}">Verify</button>` : ''}${l.status !== 'rejected' ? `<button class="btn sm ghost" data-r="${l.id}">Reject</button>` : ''}</td></tr>`))}</div>`;
+    <div class="panel">${table(['Date', 'Time', 'Faculty', 'Subject', 'Type', '#Hours', 'Topic', 'Status', ''],
+    rows.map((l) => `<tr><td>${dmy(l.lecture_date)}</td><td>${esc(l.start_time ? l.start_time + '–' + l.end_time : '')}</td><td>${esc(l.faculty_name)}</td><td>${esc(l.code)}<br><span class="muted">${esc(l.program)} ${l.semester ? 'Sem ' + esc(l.semester) : ''}</span></td>
+      <td>${esc(l.type || '')}</td><td class="num">${Number(l.hours)}</td><td>${esc(l.topic || '')}</td><td>${badge(l.billed ? 'billed' : l.status)}${l.remarks ? `<br><span class="muted">${esc(l.remarks)}</span>` : ''}</td>
+      <td class="actions">${l.billed ? '' : `${l.status !== 'verified' ? `<button class="btn sm ok" data-v="${l.id}">Verify</button>` : ''}${l.status !== 'rejected' ? `<button class="btn sm ghost" data-r="${l.id}">Reject</button>` : ''}`}</td></tr>`))}</div>`;
   const set = (id, status, remarks) => api('/admin/lectures/' + id, { method: 'PATCH', body: { status, remarks } });
   $$('[data-tab]').forEach((b) => (b.onclick = () => A.lectures(b.dataset.tab)));
   $$('[data-v]').forEach((b) => (b.onclick = async () => { await run(() => set(b.dataset.v, 'verified'), 'Verified'); A.lectures(filter); }));
@@ -598,25 +855,78 @@ A.lectures = async (filter = 'submitted') => {
   if ($('#all')) $('#all').onclick = async () => { for (const l of rows) await set(l.id, 'verified').catch(() => {}); toast('All verified'); A.lectures(filter); };
 };
 
+const BILL_F = { month: '', q: '' };
 A.bills = async () => {
   const c = shell('bills');
   const [rows, fac] = await Promise.all([api('/admin/bills'), api('/admin/faculty?status=approved')]);
-  const now = new Date(), first = new Date(now.getFullYear(), now.getMonth(), 1), last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  const loc = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-  c.innerHTML = `<div class="page-head"><div><h2>Bills</h2><p class="muted">A bill includes every verified lecture in the period that is not already on another bill.</p></div></div>
-    <div class="panel"><h3>Generate bill</h3>${fac.length ? `<form id="f"><div class="grid3">
-      <div class="field"><label>Faculty</label><select name="faculty_id">${fac.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select></div>
-      <div class="field"><label>From</label><input type="date" name="period_from" value="${loc(first)}" required></div>
-      <div class="field"><label>To</label><input type="date" name="period_to" value="${loc(last)}" required></div>
-    </div><button class="btn">Generate Bill</button></form>` : '<p class="muted">No approved faculty yet.</p>'}</div>
-    <div class="panel">${table(['Bill No.', 'Faculty', 'Period', '#Lectures', '#Amount', 'Status', ''],
-    rows.map((b) => `<tr><td>${b.id}</td><td>${esc(b.faculty_name)}</td><td>${d(b.period_from)} – ${d(b.period_to)}</td><td class="num">${b.total_lectures}</td><td class="num">${money(b.total_amount)}</td><td>${badge(b.status)}</td>
-      <td class="actions"><a class="btn sm ghost" href="#/bill/${b.id}">View</a>
-      ${b.status === 'generated' ? `<button class="btn sm ok" data-st="approved" data-id="${b.id}">Approve</button><button class="btn sm ghost" data-cancel="${b.id}">Cancel</button>` : ''}
-      ${b.status === 'approved' ? `<button class="btn sm ok" data-st="paid" data-id="${b.id}">Mark paid</button>` : ''}</td></tr>`))}</div>`;
-  if ($('#f')) $('#f').onsubmit = async (e) => { e.preventDefault(); const r = await run(() => api('/admin/bills', { method: 'POST', body: formData(e.target) })); toast(`Bill generated: ${r.total_lectures} lectures, ${money(r.total_amount)}`); A.bills(); };
+  const last = new Date(); last.setDate(0);
+  const months = [...new Set(rows.map((b) => b.month).filter(Boolean))].sort().reverse();
+  const shown = rows.filter((b) => (!BILL_F.month || b.month === BILL_F.month) && (!BILL_F.q || (b.faculty_name + ' ' + b.faculty_uvfin + ' ' + b.id).toLowerCase().includes(BILL_F.q.toLowerCase())));
+  c.innerHTML = `<div class="page-head"><div><h2>Bill Preview &amp; Generation</h2><p class="muted">Official DAVV remuneration bill (Annexure-IV) from each month's verified classes</p></div></div>
+    <div class="panel"><form id="f" class="grid2"><div class="field"><label>Faculty Search</label>${fac.length ? facultyPicker(fac, '') : '<p class="muted">No approved faculty yet.</p>'}</div>
+      <div><div class="field"><label>Month</label><input type="month" name="month" value="${last.toLocaleDateString('en-CA').slice(0, 7)}" max="${thisMonth()}" required></div>
+      <p class="muted small">Session: <span id="sess"></span></p><button class="btn" ${fac.length ? '' : 'disabled'}>Generate &amp; Preview</button></div></form></div>
+    <div class="panel"><div class="page-head" style="margin:0 0 10px"><h3 style="margin:0">Bill History</h3>
+      <div class="filters"><select id="bm"><option value="">All Time</option>${months.map((m) => `<option value="${m}" ${m === BILL_F.month ? 'selected' : ''}>${esc(monthLabel(m))}</option>`).join('')}</select>
+      <input type="search" id="bq" value="${esc(BILL_F.q)}" placeholder="Search generated bills…"><button class="btn sm ghost" id="bcsv">Export</button></div></div>
+    ${table(['S.No.', 'Bill No.', 'Faculty', 'Month', '#Hours', '#Amount', 'Status', 'Action'],
+    shown.map((b, i) => `<tr><td>${i + 1}</td><td>${b.id}</td><td><b>${esc(b.faculty_name)}</b>${b.faculty_uvfin ? `<br><span class="muted">${esc(b.faculty_uvfin)}</span>` : ''}</td><td>${esc(monthLabel(b.month))}</td>
+      <td class="num">${Number(b.total_hours || 0) || ''}</td><td class="num">${money(b.total_amount)}${b.total_amount > 30000 ? '<br><span class="badge rejected">over ₹30,000</span>' : ''}</td><td>${badge(b.status)}</td>
+      <td class="actions"><a class="btn sm ghost" href="#/bill/${b.id}">Preview</a>
+      ${b.status === 'generated' ? `<button class="btn sm ok" data-st="approved" data-id="${b.id}">Approve</button>` : ''}
+      ${b.status === 'approved' ? `<button class="btn sm ok" data-st="paid" data-id="${b.id}">Mark paid</button>` : ''}
+      ${b.status !== 'paid' ? `<button class="btn sm ghost" data-del="${b.id}">Delete</button>` : ''}</td></tr>`))}</div>`;
+  const f = $('#f');
+  if (fac.length) {
+    wirePicker(f);
+    const ss = () => { $('#sess').textContent = f.month.value ? sessionOf(f.month.value + '-01') : ''; }; f.month.oninput = ss; ss();
+    f.onsubmit = async (e) => { e.preventDefault(); if (!f.faculty_id.value) return toast('Select a faculty member', true);
+      const r = await run(() => api('/admin/bills', { method: 'POST', body: formData(f) }));
+      toast(`Bill generated: ${hrs(r.total_hours)}, ${money(r.total_amount)}${r.waiting ? ` (${r.waiting} class(es) still unverified were left out)` : ''}`);
+      location.hash = '#/bill/' + r.id; };
+  }
+  $('#bm').onchange = (e) => { BILL_F.month = e.target.value; A.bills(); };
+  $('#bq').onchange = (e) => { BILL_F.q = e.target.value; A.bills(); };
+  $('#bcsv').onclick = () => downloadCSV(`bills-${DEPT}-${BILL_F.month || 'all'}.csv`, [['Bill No', 'Faculty', 'UVFIN', 'Month', 'Hours', 'Amount', 'Status', 'Generated on']]
+    .concat(shown.map((b) => [b.id, b.faculty_name, b.faculty_uvfin, b.month, b.total_hours, b.total_amount, b.status, isoDay(b.created_at)])));
   $$('[data-st]').forEach((b) => (b.onclick = async () => { await run(() => api('/admin/bills/' + b.dataset.id, { method: 'PATCH', body: { status: b.dataset.st } }), 'Updated'); A.bills(); }));
-  $$('[data-cancel]').forEach((b) => (b.onclick = async () => { if (!confirm('Cancel this bill? Its lectures become available for billing again.')) return; await run(() => api('/admin/bills/' + b.dataset.cancel, { method: 'DELETE' }), 'Bill cancelled'); A.bills(); }));
+  $$('[data-del]').forEach((b) => (b.onclick = async () => { if (!confirm('Delete this bill? Its classes can be billed again.')) return; await run(() => api('/admin/bills/' + b.dataset.del, { method: 'DELETE' }), 'Bill deleted'); A.bills(); }));
+};
+
+const SUM = { month: '', tds: '10' };
+A.summary = async () => {
+  const c = shell('summary');
+  const last = new Date(); last.setDate(0);
+  const month = SUM.month || last.toLocaleDateString('en-CA').slice(0, 7);
+  const r = await api(`/admin/summary?month=${month}&tds=${encodeURIComponent(SUM.tds)}`);
+  const tot = r.rows.reduce((t, x) => ({ hours: t.hours + x.hours, amount: t.amount + x.amount, tds: t.tds + x.tds, net: t.net + x.net }), { hours: 0, amount: 0, tds: 0, net: 0 });
+  const mName = new Date(month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long' }), yr = month.slice(0, 4);
+  c.innerHTML = `<div class="page-head no-print"><div><h2>Monthly Summary Report</h2><p class="muted">Payment sheet of all bills generated for the month · Session ${esc(r.session)}</p></div>
+      <div class="actions"><button class="btn sm ghost" id="csv">Export Excel (CSV)</button><button class="btn sm" id="pdf">Print / Save PDF</button></div></div>
+    <form class="panel filters no-print" id="sf"><div class="field"><label>Select Month</label><input type="month" name="month" value="${month}" max="${thisMonth()}"></div>
+      <div class="field"><label>TDS %</label><input type="number" name="tds" value="${esc(r.tds)}" min="0" max="30" step="0.5" style="width:90px"></div>
+      <div class="field"><label>Search</label><input type="search" id="sq" placeholder="Faculty name or UVFIN…"></div><button class="btn sm">Apply Filters</button></form>
+    <div class="doc summary">
+      <div class="sum-head"><img src="assets/davv-logo.jpg" alt="" class="ax-logo"><div><h2>${esc(DEPTS[DEPT].name.toUpperCase())}</h2><div>DEVI AHILYA VISHWAVIDYALAYA, INDORE</div>
+        <h3>Visiting Faculty Payment<br><small>MONTHLY SUMMARY</small></h3></div></div>
+      <div class="sum-meta"><span><b>Month:</b> ${esc(mName)}</span><span><b>Year:</b> ${esc(yr)}</span></div>
+      <div class="table-wrap"><table class="sum-table"><thead><tr><th>S.No.</th><th>UVFIN</th><th>Name of Faculty</th><th>Aadhaar No.</th><th>PAN Card No.</th><th>Month &amp; Year</th>
+        <th class="num">Hours</th><th class="num">Amount (in Rs.)</th><th class="num">TDS (${esc(Number(r.tds).toFixed(2))} %)</th><th class="num">Net Amount</th></tr></thead><tbody>
+        ${r.rows.length ? r.rows.map((x, i) => `<tr data-k="${esc((x.name + ' ' + x.uvfin).toLowerCase())}"><td>${i + 1}</td><td>${esc(x.uvfin)}</td><td>${esc(x.name)}</td><td>${esc(x.aadhaar)}</td><td>${esc(x.pan)}</td>
+          <td>${esc(mName.slice(0, 3))}-${esc(yr)}</td><td class="num">${x.hours}</td><td class="num">${rupees(x.amount)}</td><td class="num">${rupees(x.tds)}</td><td class="num">${rupees(x.net)}</td></tr>`).join('')
+          : `<tr><td colspan="10" class="empty">No bills generated for ${esc(monthLabel(month))}</td></tr>`}
+        ${r.rows.length ? `<tr class="tot"><td colspan="6"><b>Total</b></td><td class="num"><b>${tot.hours}</b></td><td class="num"><b>${rupees(tot.amount)}</b></td><td class="num"><b>${rupees(tot.tds)}</b></td><td class="num"><b>${rupees(tot.net)}</b></td></tr>
+          <tr><td colspan="10"><b>Net amount in words:</b> Rupees ${esc(inWords(tot.net))} Only</td></tr>` : ''}
+      </tbody></table></div>
+      <div class="sum-signs">${r.programs.map((p) => `<div class="sg">Program Incharge<br><small>${esc(p)}</small></div>`).join('')}</div>
+      <div class="sum-signs dir"><div class="sg">Director<br><small>${esc(DEPTS[DEPT].name)}</small></div></div>
+    </div>`;
+  $('#sf').onsubmit = (e) => { e.preventDefault(); const fd = formData(e.target); SUM.month = fd.month; SUM.tds = fd.tds; A.summary(); };
+  $('#sq').oninput = (e) => { const q = e.target.value.toLowerCase(); $$('.sum-table tbody tr[data-k]').forEach((tr) => { tr.hidden = q && !tr.dataset.k.includes(q); }); };
+  $('#pdf').onclick = () => window.print();
+  $('#csv').onclick = () => downloadCSV(`monthly-summary-${DEPT}-${month}.csv`, [['S.No', 'UVFIN', 'Name of Faculty', 'Aadhaar No', 'PAN Card No', 'Month & Year', 'Hours', 'Amount', `TDS (${r.tds}%)`, 'Net Amount', 'Bank', 'Account No', 'IFSC', 'Bill No', 'Bill Status']]
+    .concat(r.rows.map((x, i) => [i + 1, x.uvfin, x.name, x.aadhaar, x.pan, `${mName} ${yr}`, x.hours, x.amount, x.tds, x.net, x.bank_name, x.account_no, x.ifsc, x.bill_id, x.status]))
+    .concat([['', '', 'Total', '', '', '', tot.hours, tot.amount, tot.tds, tot.net]]));
 };
 
 A.password = F.password;
@@ -625,11 +935,11 @@ A.admins = async () => {
   const c = shell('admins');
   if (!session.user.super) { c.innerHTML = '<div class="empty">Only the super admin can manage department admins.</div>'; return; }
   const rows = await api('/admin/admins');
-  c.innerHTML = `<div class="page-head"><div><h2>Department Admins</h2><p class="muted">Each department admin sees only their own department. You (super admin) can switch department from the header.</p></div></div>
+  c.innerHTML = `<div class="page-head"><div><h2>Department Admins (Program Incharge)</h2><p class="muted">Each department admin sees only their own department. You (super admin) can switch department from the header.</p></div></div>
     <div class="panel"><h3>Add department admin</h3><form id="f"><div class="grid3">
       <div class="field"><label>Name *</label><input name="name" required></div>
       <div class="field"><label>E-mail *</label><input name="email" type="email" required></div>
-      <div class="field"><label>Department *</label><select name="dept">${Object.entries(DEPTS).map(([k, d]) => `<option value="${k}">${k} – ${esc(d.name)}</option>`).join('')}</select></div>
+      <div class="field"><label>Department *</label><select name="dept">${Object.entries(DEPTS).map(([k, dd]) => `<option value="${k}">${k} – ${esc(dd.name)}</option>`).join('')}</select></div>
     </div><button class="btn">Create Admin</button></form></div>
     <div class="panel">${table(['Name', 'E-mail', 'Department', ''], rows.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td>
       <td>${u.super ? '<span class="badge completed">All (super admin)</span>' : esc(u.dept)}</td>
@@ -665,34 +975,33 @@ const docShell = (back, inner) => {
   $('#docPrint').onclick = () => window.print();
 };
 
-// Printed exactly in the DAVV "ANNEXURE-IV" format, with the Teaching Attendance sheet as page 2
+// Printed in the DAVV "ANNEXURE-IV" format, with the Teaching Attendance sheet as page 2
 async function billView(id) {
   const b = await api('/bills/' + id);
   const dep = DEPTS[b.dept] ? `${DEPTS[b.dept].name} (${b.dept})` : esc(b.dept || '');
-  const mon = new Date(b.period_from + 'T00:00:00');
+  const month = b.month || String(b.period_from).slice(0, 7);
+  const mon = new Date(month + '-01T00:00:00');
   const monthName = mon.toLocaleDateString('en-IN', { month: 'long' }), year = mon.getFullYear();
-  const dm = (v) => { const x = new Date(v + 'T00:00:00'); return String(x.getDate()).padStart(2, '0') + '/' + String(x.getMonth() + 1).padStart(2, '0'); };
-  // group lectures by subject for the bill table
+  const session2 = b.session || sessionOf(month + '-01');
+  // one row per programme / semester / subject / rate
   const groups = [];
   b.items.forEach((it) => {
-    let g = groups.find((x) => x.code === it.code && x.program === it.program);
-    if (!g) { g = { code: it.code, name: it.subject_name, program: it.program, semester: it.semester, rate: it.rate || it.amount, items: [], hrs: 0, amt: 0 }; groups.push(g); }
+    const key = [it.program, it.semester, it.section, it.code, it.type, it.rate].join('|');
+    let g = groups.find((x) => x.key === key);
+    if (!g) { g = { key, code: it.code, name: it.subject_name, program: it.program, semester: it.semester, section: it.section, type: it.type, rate: it.rate, per: it.per, items: [], hrs: 0, amt: 0 }; groups.push(g); }
     g.items.push(it); g.hrs += Number(it.hours || 0); g.amt += Number(it.amount || 0);
   });
-  const totalHrs = groups.reduce((s2, g) => s2 + g.hrs, 0);
+  const totalHrs = groups.reduce((t, g) => t + g.hrs, 0);
+  const types = [...new Set(b.items.map((it) => it.type).filter(Boolean))].join(' / ');
   const uv = String(b.uvfin || '').padEnd(11, ' ').slice(0, Math.max(11, String(b.uvfin || '').length)).split('');
   const boxes = uv.map((ch) => `<span class="box">${esc(ch.trim())}</span>`).join('');
   const blank = (w) => `<span class="blank" style="min-width:${w}px"></span>`;
   const fill = (v, w) => `<span class="fillv" style="min-width:${w}px">${esc(v || '')}</span>`;
   const over = b.total_amount > 30000;
-  const codes = groups.map((g) => g.code).slice(0, 4);
-  const dates = [...new Set(b.items.map((it) => it.lecture_date))].sort();
-  const sems = [...new Set(b.items.map((it) => it.semester).filter(Boolean))], sess = [...new Set(b.items.map((it) => it.session).filter(Boolean))];
-  const sessions = [sems.length ? 'Sem ' + sems.join(', ') : '', sess.join(', ')].filter(Boolean).join(' · ');
   const header = `<div class="ax-head"><img src="assets/davv-logo.jpg" alt="DAVV logo" class="ax-logo">
-      <div class="ax-titles"><div class="ax-annex">ANNEXURE -IV</div><div class="ax-uni">DEVI AHILYA VISHWAVIDYALYA, INDORE</div>
+      <div class="ax-titles"><div class="ax-annex">ANNEXURE -IV</div><div class="ax-uni">DEVI AHILYA VISHWAVIDYALAYA, INDORE</div>
       <div class="ax-dept">Department/School/Centre ${fill(dep, 260)}</div></div></div>`;
-  docShell('bills', `
+  docShell(session.user.role === 'admin' ? 'bills' : 'bills', `
     ${over ? '<div class="ax-warn no-print">⚠ Total exceeds the Rs 30,000 monthly limit. Check before submitting.</div>' : ''}
     <div class="ax">
       ${header}
@@ -702,16 +1011,16 @@ async function billView(id) {
       <div class="ax-row">Name ${fill(b.faculty_name, 560)}</div>
       <div class="ax-row">Address ${fill(b.address, 545)}</div>
       <div class="ax-row">Mob No. ${fill(b.phone, 150)} &nbsp; Qualification ${fill(b.qualification, 260)}</div>
-      <div class="ax-row">Month ${fill(monthName, 90)} Year ${fill(year, 60)} Date of Submission ${fill(d(b.created_at), 100)} Theory/Practical ${blank(50)} per week</div>
+      <div class="ax-row">Month ${fill(monthName, 90)} Year ${fill(year, 60)} Date of Submission ${fill(new Date().toLocaleDateString('en-GB'), 100)} Theory/Practical ${fill(types, 90)}</div>
       <table class="ax-table"><thead><tr><th>Program</th><th>Semester</th><th>Subject</th><th>Dates with Duration (Hrs.)</th><th>Total Hrs.</th><th>Rate</th><th>Amount</th></tr></thead><tbody>
-        ${groups.map((g) => `<tr><td>${esc(g.program)}</td><td>${esc(g.semester || '')}</td><td>${esc(g.code)} – ${esc(g.name)}</td>
-          <td class="dates">${g.items.map((it) => `${dm(it.lecture_date)} (${Number(it.hours)})`).join(', ')}</td>
-          <td class="c">${g.hrs}</td><td class="r">${money(g.rate).replace('₹ ', '')}</td><td class="r">${money(g.amt).replace('₹ ', '')}</td></tr>`).join('')}
-        ${Array.from({ length: Math.max(0, 4 - groups.length) }, () => '<tr class="emptyrow"><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('')}
+        ${groups.map((g) => `<tr><td>${esc(g.program)}</td><td>${g.semester ? 'Semester ' + esc(g.semester) : ''}${g.section ? '<br>Sec ' + esc(g.section) : ''}</td><td>${esc(g.name)} (${esc(g.code)})${g.type ? `<br><small>${esc(g.type)}</small>` : ''}</td>
+          <td class="dates">${g.items.map((it) => `${dmy(it.lecture_date)} (${Number(it.hours)} Hr${Number(it.hours) === 1 ? '' : 's'})`).join('<br>')}</td>
+          <td class="c">${g.hrs}</td><td class="r">${rupees(g.rate)}${g.per === 'lecture' ? '/lec' : ''}</td><td class="r">${rupees(g.amt)}</td></tr>`).join('')}
+        ${Array.from({ length: Math.max(0, 3 - groups.length) }, () => '<tr class="emptyrow"><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('')}
       </tbody></table>
       <div class="ax-small">*Total amount should not exceed the maximum limit of remuneration for a month.</div>
-      <div class="ax-row">Total Hours ${fill(totalHrs, 70)} Total Amount ${fill(money(b.total_amount), 120)}</div>
-      <div class="ax-row">(Amount in Words ${fill('Rupees ' + inWords(b.total_amount) + ' Only', 480)})</div>
+      <div class="ax-row">Total Hours ${fill(totalHrs, 70)} Total Amount ${fill(rupees(b.total_amount), 120)}</div>
+      <div class="ax-row">(Amount in Words ${fill(inWords(b.total_amount) + ' Rupees Only', 480)})</div>
       <div class="ax-notes"><b>Note:</b><ol type="A">
         <li>Rate of Remuneration will be as per university rules.</li><li>Faculty members are requested to complete all the above entries.</li>
         <li>Rates to be verified as per visiting faculty attendance register and signed by authorized person.</li><li>Fill this form for theory/practical classes for every month.</li>
@@ -724,28 +1033,26 @@ async function billView(id) {
           <div>Bank Name ${fill(b.bank_name, 150)}</div>
           <div>IFSC Code ${fill(b.ifsc, 120)}</div><div>Aadhaar No. ${fill(String(b.aadhaar || '').replace(/(\d{4})(?=\d)/g, '$1 '), 150)}</div>
         </div>
-        <div class="ax-signs"><div class="sg">Name &amp; Signature of Visiting Faculty</div><div class="sg">Verified by Coordinator (Name &amp; Signature)</div></div>
+        <div class="ax-signs"><div class="sg">Name &amp; Signature of Visiting Faculty</div><div class="sg">Name &amp; Signature of Batch Mentor</div></div>
       </div>
       <div class="ax-row" style="margin-top:14px">Date : ${blank(120)}</div>
-      <div class="ax-foot"><div>Received Payments of Rs. ${blank(100)}<br><br>Cheque No. ${blank(120)}</div><div class="sg">Signature Director/Head (Name &amp; Seal)</div></div>
-      <div class="ax-uvfin" style="margin-top:14px"><div class="cap" style="font-weight:800">UVFIN</div><div class="boxes">${boxes}</div></div>
+      <div class="ax-foot"><div>Received Payments of Rs. ${fill(rupees(b.total_amount), 100)}<br><br>Cheque No. ${blank(120)}</div>
+        <div class="ax-signs" style="flex:0 0 46%"><div class="sg">Verified by Coordinator (Name &amp; Signature)</div><div class="sg">Signature Director/Head (Name &amp; Seal)</div></div></div>
     </div>
 
     <div class="ax page2">
+      <div class="ax-uvfin" style="margin:0 0 10px"><div class="cap" style="font-weight:800">UVFIN</div><div class="boxes">${boxes}</div></div>
       ${header.replace('ANNEXURE -IV', '')}
-      <div class="ax-title">VISITING FACULTY TEACHING ATTENDENCE</div>
+      <div class="ax-title">VISITING FACULTY TEACHING ATTENDANCE</div>
       <table class="ax-table att"><tbody>
-        <tr><td colspan="2"><b>Name:</b> ${esc(b.faculty_name)}</td><td colspan="${codes.length * 2}"><b>Designation:</b> ${esc(b.designation || '')}</td></tr>
-        <tr><td colspan="2"><b>Month and Year:</b> ${esc(monthName)} ${year}</td><td colspan="${codes.length * 2}"><b>Semester and Session:</b> ${esc(sessions)}</td></tr>
+        <tr><td><b>Name:</b> ${esc(b.faculty_name)}</td><td><b>Designation:</b> Visiting Faculty${b.designation ? ' (' + esc(b.designation) + ')' : ''}</td></tr>
+        <tr><td><b>Month and Year:</b> ${esc(monthName)} ${year}</td><td><b>Session:</b> ${esc(session2)}</td></tr>
       </tbody></table>
-      <table class="ax-table att"><thead>
-        <tr><th rowspan="2">Date</th>${codes.map((c2) => `<th colspan="2">Subject Code<br>${esc(c2)}</th>`).join('')}<th colspan="2">Total Lectures</th></tr>
-        <tr>${codes.map(() => '<th>Theory</th><th>Practice</th>').join('')}<th>Theory</th><th>Practice</th></tr></thead><tbody>
-        ${dates.map((dt) => { const day = b.items.filter((it) => it.lecture_date === dt);
-          return `<tr><td>${d(dt)}</td>${codes.map((c2) => `<td class="c">${day.filter((it) => it.code === c2).length || ''}</td><td></td>`).join('')}<td class="c">${day.length}</td><td></td></tr>`; }).join('')}
-        <tr><td><b>Total</b></td>${codes.map((c2) => `<td class="c"><b>${b.items.filter((it) => it.code === c2).length}</b></td><td></td>`).join('')}<td class="c"><b>${b.items.length}</b></td><td></td></tr>
+      <table class="ax-table att"><thead><tr><th>Date</th><th>Time</th><th>Subject Code</th><th>Subject Name</th><th>Theory / Practice</th><th>Hours</th></tr></thead><tbody>
+        ${b.items.map((it) => `<tr><td class="c">${dmy(it.lecture_date)}</td><td class="c">${esc(it.start_time ? it.start_time + '–' + it.end_time : '')}</td><td class="c">${esc(it.code)}</td><td>${esc(it.subject_name)}</td><td class="c">${esc(it.type || '')}</td><td class="c">${Number(it.hours)}</td></tr>`).join('')}
+        <tr><td colspan="5" class="r"><b>Total Hours</b></td><td class="c"><b>${totalHrs}</b></td></tr>
       </tbody></table>
-      <div class="ax-foot three"><div class="sg">Name &amp; Sign. of Faculty</div><div class="sg">Name &amp; Sign. of Coordinator</div><div class="sg">Name &amp; Sign. of Head</div></div>
+      <div class="ax-foot four"><div class="sg">Name &amp; Sign. of Visiting Faculty</div><div class="sg">Name &amp; Sign. of Program Incharge</div><div class="sg">Name &amp; Sign. of Batch Mentor</div><div class="sg">Name &amp; Sign. of Director</div></div>
     </div>`);
 }
 
@@ -754,13 +1061,13 @@ async function letterView(id) {
   docShell('appointments', `<h2>${esc(CONFIG.institute)}</h2><div class="inst">${esc(CONFIG.address)}</div>
     <p style="display:flex;justify-content:space-between"><span><b>No.</b> ${esc(a.letter_no)}</span><span><b>Date</b> ${d(a.created_at)}</span></p>
     <p>To,<br><b>${esc(a.faculty_name)}</b><br>${esc(a.faculty_email)}</p>
-    <p><b>Subject: Appointment as Visiting Faculty – ${esc(a.session)}</b></p>
+    <p><b>Subject: Allocation of subject as Visiting Faculty – Session ${esc(a.session)}</b></p>
     <p>Dear ${esc(a.faculty_name)},</p>
-    <p>You are hereby invited to teach as Visiting Faculty at ${esc(CONFIG.institute)} for the session <b>${esc(a.session)}</b> on the following terms:</p>
-    <table><tr><td>Subject</td><td>${esc(a.code)} – ${esc(a.subject_name)}</td></tr><tr><td>Programme / Semester</td><td>${esc(a.program)} ${esc(a.semester || '')}</td></tr>
-      <tr><td>Honorarium</td><td>${money(a.rate_per_lecture)} per lecture</td></tr>${a.max_lectures ? `<tr><td>Maximum lectures</td><td>${a.max_lectures}</td></tr>` : ''}</table>
-    <p>The honorarium will be paid on the basis of lectures verified by the institute. This appointment is purely temporary and does not confer any right to regular appointment.</p>
-    <p>Kindly convey your acceptance through the portal.</p>
+    <p>You are hereby allotted the following subject as Visiting Faculty at ${esc(CONFIG.institute)} for the session <b>${esc(a.session)}</b>:</p>
+    <table><tr><td>Subject</td><td>${esc(a.code)} – ${esc(a.subject_name)}</td></tr><tr><td>Programme / Semester / Section</td><td>${esc(a.program)} ${a.semester ? 'Semester ' + esc(a.semester) : ''}${a.section ? ', Section ' + esc(a.section) : ''}</td></tr>
+      <tr><td>Type</td><td>${esc(a.type)}</td></tr>
+      <tr><td>Honorarium</td><td>${a.rate_per_hour ? '₹ ' + rupees(a.rate_per_hour) + ' per hour' : money(a.rate_per_lecture) + ' per lecture'}</td></tr>${a.max_lectures ? `<tr><td>Maximum classes</td><td>${a.max_lectures}</td></tr>` : ''}</table>
+    <p>The honorarium will be paid on the basis of classes verified by the institute, subject to the university limit of Rs 30,000 per month. This engagement is purely temporary and does not confer any right to regular appointment.</p>
     <div class="sign"><div></div><div style="text-align:center">Director<br>${esc(CONFIG.instituteShort)}</div></div>`);
 }
 
@@ -771,6 +1078,7 @@ async function route() {
   window.scrollTo(0, 0);
   document.body.classList.toggle('is-landing', !p0);
   document.body.classList.toggle('in-app', !!session && ['a', 'f', 'bill', 'letter'].includes(p0));
+  closeModal();
   try {
     if (p0 === 'reset') return resetPage(p1); // works even before a department is chosen
     if (!p0) return selectDept();
