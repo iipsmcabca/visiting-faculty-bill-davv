@@ -1,12 +1,13 @@
 // ===== Config: departments (add more here; also add the code to DEPTS in Code.gs) =====
 const DEPTS = {
   IIPS: { name: 'International Institute of Professional Studies', address: 'Takshashila Campus, Khandwa Road, Indore (M.P.)', phone: '91-731-2461888', email: 'admin@iips.edu.in' },
-  IMS: { name: 'Institute of Management Studies', address: 'Takshashila Campus, Khandwa Road, Indore (M.P.)', phone: '', email: '' },
+  SCSIT: { name: 'School of Computer Science & Information Technology', address: 'Takshashila Campus, Khandwa Road, Indore (M.P.)', phone: '', email: '' },
   SATHM: { name: 'School of Aviation, Tourism and Hospitality Management', address: 'Devi Ahilya Vishwavidyalaya, Indore (M.P.)', phone: '', email: '' },
   SOE: { name: 'School of Economics', address: 'Takshashila Campus, Khandwa Road, Indore (M.P.)', phone: '', email: '' },
 };
 const TAGLINE = 'A streamlined digital ecosystem for administrative management, appointment coordination, and academic collaboration with visiting faculty members.';
 let DEPT = localStorage.getItem('vfms_dept');
+if (DEPT === 'IMS') DEPT = 'SCSIT'; // IMS was renamed to SCSIT
 if (!DEPTS[DEPT]) DEPT = null;
 const CONFIG = { tagline: TAGLINE };
 function applyDept() {
@@ -119,6 +120,7 @@ async function api(path, opts = {}) {
 const run = async (fn, okMsg) => { try { const r = await fn(); if (okMsg) toast(okMsg); return r; } catch (e) { toast(e.message, true); throw e; } };
 
 // ===== header =====
+if (session && session.user.dept === 'IMS') session.user.dept = 'SCSIT';
 if (session && session.user.dept) DEPT = session.user.dept; // department users are fixed to their department
 applyDept();
 $('#contactBtn').onclick = (e) => { e.stopPropagation(); $('#contactMenu').classList.toggle('open'); };
@@ -140,9 +142,10 @@ const DEPT_ART = {
   IIPS: `<rect x="16" y="26" width="88" height="58" rx="8" fill="#fff"/><rect x="24" y="34" width="72" height="42" rx="4" fill="#fed7aa"/>
     <path d="m44 48-8 7 8 7M76 48l8 7-8 7M64 44l-8 22" fill="none" stroke="#c2410c" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
     <rect x="8" y="86" width="104" height="10" rx="5" fill="#fff"/><rect x="50" y="86" width="20" height="4" rx="2" fill="#fdba74"/>`,
-  IMS: `<rect x="20" y="14" width="80" height="92" rx="12" fill="#fff"/><rect x="32" y="66" width="12" height="26" rx="3" fill="#fdba74"/>
-    <rect x="52" y="52" width="12" height="40" rx="3" fill="#fb923c"/><rect x="72" y="36" width="12" height="56" rx="3" fill="#ea580c"/>
-    <path d="m30 50 18-14 14 8 24-18" fill="none" stroke="#9a3412" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="86" cy="26" r="5" fill="#9a3412"/>`,
+  SCSIT: `<rect x="14" y="20" width="92" height="62" rx="8" fill="#fff"/><rect x="22" y="28" width="76" height="46" rx="4" fill="#fed7aa"/>
+    <rect x="34" y="38" width="22" height="26" rx="3" fill="#ea580c"/><path d="M38 44h14M38 50h14M38 56h10" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M66 42h22M66 50h16M66 58h20" stroke="#c2410c" stroke-width="4" stroke-linecap="round"/>
+    <path d="M48 82h24l6 14H42z" fill="#fff"/><rect x="34" y="94" width="52" height="6" rx="3" fill="#fdba74"/>`,
   SATHM: `<circle cx="60" cy="60" r="44" fill="#fff"/><path d="M60 22c-4 0-6 4-6 8v20L26 66v8l28-8v16l-8 6v6l14-4 14 4v-6l-8-6V66l28 8v-8L66 50V30c0-4-2-8-6-8z" fill="#ea580c"/>
     <circle cx="60" cy="60" r="44" fill="none" stroke="#fed7aa" stroke-width="4" stroke-dasharray="6 6"/>`,
   SOE: `<rect x="18" y="18" width="84" height="84" rx="14" fill="#fff"/><path d="M30 86V30M30 86h62" stroke="#fdba74" stroke-width="4" stroke-linecap="round"/>
@@ -151,7 +154,7 @@ const DEPT_ART = {
 };
 const DEPT_INFO = {
   IIPS: ['Professional Studies (MCA, MBA, M.Tech…)', 'Visiting faculty appointments, lecture log and monthly honorarium bills for IIPS programmes.'],
-  IMS: ['Management Studies (MBA)', 'Visiting faculty appointments, lecture log and monthly honorarium bills for IMS programmes.'],
+  SCSIT: ['Computer Science & Information Technology', 'Visiting faculty appointments, lecture log and monthly honorarium bills for SCSIT programmes.'],
   SATHM: ['Aviation, Tourism & Hospitality', 'Visiting faculty appointments, lecture log and monthly honorarium bills for SATHM programmes.'],
   SOE: ['Economics', 'Visiting faculty appointments, lecture log and monthly honorarium bills for School of Economics programmes.'],
 };

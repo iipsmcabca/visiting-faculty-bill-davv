@@ -14,8 +14,8 @@
 
 const ADMIN_EMAIL = 'iipsmcabca@gmail.com'; // main (super) administrator
 const ADMIN_PASSWORD = ''; // set only while running setup(), then clear it again (never commit a real password)
-const DEPTS = ['IIPS', 'IMS', 'SATHM', 'SOE']; // department codes (must match the website's list)
-const SCHEMA_VERSION = '11';
+const DEPTS = ['IIPS', 'SCSIT', 'SATHM', 'SOE']; // department codes (must match the website's list)
+const SCHEMA_VERSION = '12';
 const SESSION_HOURS = 12;
 const SITE_URL = 'https://iipsmcabca.github.io/visiting-faculty-bill-davv/'; // used in password-reset e-mails
 const RESET_MINUTES = 30;
@@ -94,6 +94,10 @@ function ensureSchema() {
     if (u.dept) insert('Memberships', { user_id: u.id, dept: u.dept, status: u.status === 'approved' ? 'approved' : (u.status === 'rejected' ? 'rejected' : 'pending'), created_at: now() });
     if (u.status === 'pending') update('Users', u, { status: 'approved' }); // account active; approval is now per department
   });
+  // v12: department IMS renamed to SCSIT (School of Computer Science & Information Technology)
+  CACHE = {};
+  ['Users', 'Subjects', 'Bills', 'Memberships', 'Audit'].forEach((t) => rows(t).forEach((r) => { if (r.dept === 'IMS') update(t, r, { dept: 'SCSIT' }); }));
+  rows('Appointments').forEach((a) => { if (String(a.letter_no || '').indexOf('IMS/') === 0) update('Appointments', a, { letter_no: 'SCSIT/' + a.letter_no.slice(4) }); });
   CACHE = {};
   props.setProperty('SCHEMA', SCHEMA_VERSION);
 }
@@ -144,7 +148,7 @@ function doPost(e) {
     if (write) lock.waitLock(20000);
     CACHE = {};
     ensureSchema();
-    const out = route(req.method || 'GET', req.path || '', req.body || {}, req.query || {}, req.token, String(req.dept || '').toUpperCase(), String(req.as || ''));
+    const out = route(req.method || 'GET', req.path || '', req.body || {}, req.query || {}, req.token, String(req.dept || '').toUpperCase().replace(/^IMS$/, 'SCSIT'), String(req.as || ''));
     return json(out);
   } catch (err) {
     if (err && err.http) return json(Object.assign({ error: err.message, status: err.http }, err.extra || {}));
