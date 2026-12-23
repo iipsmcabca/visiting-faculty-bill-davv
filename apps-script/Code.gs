@@ -190,7 +190,11 @@ function safe(v) {
   v = String(v);
   return /^[=+\-@]/.test(v) ? "'" + v : v; // block formula injection
 }
-function nextId(name) { return rows(name).reduce((m, r) => Math.max(m, r.id || 0), 0) + 1; }
+function nextId(name) {
+  // ids of deleted users are never given out again (old sessions and records must not point to a new person)
+  const used = name === 'Users' ? Number(PropertiesService.getScriptProperties().getProperty('LAST_USER_ID') || 0) : 0;
+  return rows(name).reduce((m, r) => Math.max(m, r.id || 0), used) + 1;
+}
 function insert(name, obj) {
   const cols = TABLES[name];
   if (cols[0] === 'id' && !obj.id) obj.id = nextId(name);
@@ -212,6 +216,13 @@ function removeRows(name, predicate) {
   targets.forEach((r) => sh.deleteRow(r));
   delete CACHE[name];
   return targets.length;
+}
+// Permanently deletes a login with its department memberships and reset links. The Audit tab is kept.
+function deleteUser(u) {
+  PropertiesService.getScriptProperties().setProperty('LAST_USER_ID', String(nextId('Users') - 1));
+  removeRows('PasswordResets', (r) => r.user_id === u.id);
+  removeRows('Memberships', (mb) => mb.user_id === u.id);
+  removeRows('Users', (r) => r.id === u.id);
 }
 function byId(name, id) { return rows(name).find((r) => r.id === Number(id)); }
 function now() { return new Date().toISOString(); }
@@ -874,6 +885,16 @@ function route(method, path, b, query, token, dept, asRole) {
       return { ok: true, temporary_password: temp };
     }
 
+    if ((x = m(/^\/admin\/admins\/(\d+)$/)) && method === 'DELETE') {
+      if (!sup) fail('Only the main administrator can manage admins', 403);
+      const u = byId('Users', x[1]);
+      if (!u || u.role !== 'admin') fail('Not found', 404);
+      if (isSuper(u)) fail('The main administrator cannot be deleted');
+      deleteUser(u);
+      audit(me, 'admin_deleted', u.email + ' (' + u.dept + ')');
+      return { ok: true };
+    }
+
     // department admin (or super admin with a department chosen): give / remove the Program Incharge role.
     // A Program Incharge registers like any user; once approved in this department the admin gives the role here.
     if (path === '/admin/pis' || /^\/admin\/pis\/\d+/.test(path)) {
@@ -921,6 +942,26 @@ function route(method, path, b, query, token, dept, asRole) {
         const progs = patch.pi_programs !== undefined ? patch.pi_programs : mb.pi_programs;
         audit(me, give ? 'pi_role_given' : 'pi_role_removed', u.email + ' in ' + D + (give ? ' [' + (progs || 'all programmes') + ']' : ''));
         return { ok: true };
+      }
+      // Delete a Program Incharge: the whole account, or only its place in this department if it is also used in another one
+      if ((x = m(/^\/admin\/pis\/(\d+)$/)) && method === 'DELETE') {
+        const u = byId('Users', x[1]);
+        if (u && u.role === 'pi' && u.dept === D) { // older separate PI login
+          deleteUser(u);
+          audit(me, 'pi_deleted', u.email + ' in ' + D);
+          return { ok: true, account_deleted: true };
+        }
+        const mb = u && u.role === 'faculty' && membership(u.id, D);
+        if (!mb || mb.pi !== 'TRUE') fail('Not found', 404);
+        const appts = rows('Appointments').filter((a) => a.faculty_id === u.id).map(apptView);
+        const bills = rows('Bills').filter((bl) => bl.faculty_id === u.id);
+        if (appts.some((a) => inD(a.dept)) || bills.some((bl) => inD(billDept(bl))))
+          fail(u.name + ' also has subject allocations or bills as faculty in ' + D + ', so the account cannot be deleted. Use "Remove role" instead.');
+        const whole = !appts.length && !bills.length && !memberships(u.id).some((o) => o.dept !== D);
+        if (whole) deleteUser(u);
+        else removeRows('Memberships', (r) => r.id === mb.id);
+        audit(me, 'pi_deleted', u.email + ' in ' + D + (whole ? '' : ' (account kept for other departments)'));
+        return { ok: true, account_deleted: whole };
       }
       if ((x = m(/^\/admin\/pis\/(\d+)\/reset-password$/)) && method === 'POST') {
         const u = byId('Users', x[1]);

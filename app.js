@@ -1149,7 +1149,8 @@ A.pis = async () => {
       <td class="small">${esc(u.given_by)}${u.given_at ? '<br><span class="muted">' + d(u.given_at) + '</span>' : ''}</td>
       <td class="actions"><button class="btn sm ghost" data-edit="${u.id}">Programmes</button>
         ${u.legacy ? `<button class="btn sm ${u.active ? 'ghost' : 'ok'}" data-act="${u.id}" data-on="${u.active ? '' : '1'}">${u.active ? 'Disable' : 'Enable'}</button><button class="btn sm ghost" data-reset="${u.id}">Reset password</button>`
-          : `<button class="btn sm danger" data-rm="${u.id}">Remove role</button>`}</td></tr>`))}</div>`;
+          : `<button class="btn sm ghost" data-rm="${u.id}">Remove role</button>`}
+        <button class="btn sm danger" data-del="${u.id}">Delete</button></td></tr>`))}</div>`;
   const f = $('#f');
   if (f) {
     wirePicker(f);
@@ -1168,6 +1169,12 @@ A.pis = async () => {
   $$('[data-rm]').forEach((b) => (b.onclick = async () => {
     if (!confirm('Remove the Program Incharge role? The user keeps their normal account.')) return;
     await run(() => api('/admin/pis/' + b.dataset.rm, { method: 'PATCH', body: { pi: false } }), 'Role removed'); A.pis();
+  }));
+  $$('[data-del]').forEach((b) => (b.onclick = async () => {
+    const u = pis.find((x) => String(x.id) === b.dataset.del);
+    if (!confirm(`Delete ${u.name} (${u.email}) from ${DEPT}? This cannot be undone. The login is deleted too, unless it is also used in another department. Subjects they allotted to faculty stay.`)) return;
+    const r = await run(() => api('/admin/pis/' + u.id, { method: 'DELETE' }));
+    toast(r.account_deleted ? 'Program Incharge deleted' : `Deleted from ${DEPT}. The login remains for other departments.`); A.pis();
   }));
   $$('[data-act]').forEach((b) => (b.onclick = async () => {
     const on = !!b.dataset.on;
@@ -1193,13 +1200,18 @@ A.admins = async () => {
     </div><button class="btn">Create Admin</button></form></div>
     <div class="panel">${table(['Name', 'E-mail', 'Department', ''], rows.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td>
       <td>${u.super ? '<span class="badge completed">All (super admin)</span>' : esc(u.dept)}</td>
-      <td>${u.super ? '' : `<button class="btn sm ghost" data-reset="${u.id}">Reset password</button>`}</td></tr>`))}</div>`;
+      <td class="actions">${u.super ? '' : `<button class="btn sm ghost" data-reset="${u.id}">Reset password</button><button class="btn sm danger" data-del="${u.id}">Delete</button>`}</td></tr>`))}</div>`;
   $('#f').onsubmit = async (e) => {
     e.preventDefault();
     const r = await run(() => api('/admin/admins', { method: 'POST', body: formData(e.target) }));
     prompt('Admin created. Temporary password – share it privately; they should change it after signing in:', r.temporary_password);
     A.admins();
   };
+  $$('[data-del]').forEach((b) => (b.onclick = async () => {
+    const u = rows.find((x) => String(x.id) === b.dataset.del);
+    if (!confirm(`Delete ${u.name} (${u.email}), admin of ${u.dept}? Their login stops working at once and this cannot be undone. Department data stays.`)) return;
+    await run(() => api('/admin/admins/' + u.id, { method: 'DELETE' }), 'Admin deleted'); A.admins();
+  }));
   $$('[data-reset]').forEach((b) => (b.onclick = async () => {
     if (!confirm('Reset this admin\'s password?')) return;
     const r = await run(() => api(`/admin/admins/${b.dataset.reset}/reset-password`, { method: 'POST' }));
